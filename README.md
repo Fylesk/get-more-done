@@ -46,6 +46,12 @@ npm install
 npm run dev
 ```
 
+### From another computer
+
+The code lives in `btg-pactual/do` on Cursor Origin. Any Cursor account that is a member of that repo can open it in a Cloud Agent or clone it with `origin repo clone btg-pactual/do`. Nothing in the app is tied to one email or one machine. The list is per machine, in `%APPDATA%\work-nag\work-nag.json`.
+
+Self-update reads builds from the Cursor agent-store folder synced to the account signed in on that PC. A build published from a different Cursor account lands in that account's store, so the work PC will not see it. Install it once with the PowerShell join, or publish from the account the work PC uses.
+
 If the window never appears on Linux, the sandbox sometimes cannot use shared memory. Run `ELECTRON_DISABLE_SANDBOX=1 npm run dev` there. The Windows build does not need that.
 
 `npm run dev:debug` (or `--debug` / `WORK_NAG_DEBUG=1`) forces the late-day and “getting close” windows open at any hour, and compresses snooze times and repeat gaps so a nudge can fire without waiting until 3pm. The first launch with an empty data file also seeds a sample list. A later debug launch will not overwrite a list you already have.
