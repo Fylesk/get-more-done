@@ -221,8 +221,9 @@ export function PanelView({
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
   const [dropOrder, setDropOrder] = useState<{ view: View; ids: string[] } | null>(null)
+  const allVisual = [...KINDS.flatMap((section) => groups[section]), ...assigned]
   const base =
-    view === 'all' ? ordered : view === 'assigned' ? assigned : view === 'done' || view === 'recurring' ? [] : groups[view]
+    view === 'all' ? allVisual : view === 'assigned' ? assigned : view === 'done' || view === 'recurring' ? [] : groups[view]
   const flat =
     dropOrder && dropOrder.view === view
       ? base.slice().sort((a, b) => dropOrder.ids.indexOf(a.id) - dropOrder.ids.indexOf(b.id))
@@ -285,23 +286,25 @@ export function PanelView({
     onAct(text === undefined ? { type: 'spawn-today', id } : { type: 'spawn-today', id, text })
   }
 
-  function reorder(id: string, toIndex: number) {
+  function reorder(id: string, toIndex: number, scope?: Kind) {
     if (view === 'done' || view === 'assigned' || view === 'recurring') return
-    onAct({ type: 'reorder', id, toIndex, scope: view === 'all' ? undefined : view })
+    onAct({ type: 'reorder', id, toIndex, scope: scope ?? (view === 'all' ? undefined : view) })
   }
 
-  function onDragEnd(event: DragEndEvent) {
+  function onDragEnd(event: DragEndEvent, ids = flat.map((item) => item.id), scope?: Kind) {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const ids = flat.map((item) => item.id)
     const from = ids.indexOf(String(active.id))
     const to = ids.indexOf(String(over.id))
-    if (from < 0 || to < 0) return
-    const next = ids.slice()
-    next.splice(from, 1)
-    next.splice(to, 0, String(active.id))
-    setDropOrder({ view, ids: next })
-    reorder(String(active.id), to)
+    if (from < 0 || to < 0 || from === to) return
+    if (!scope) {
+      const next = ids.slice()
+      next.splice(from, 1)
+      next.splice(to, 0, String(active.id))
+      setDropOrder({ view, ids: next })
+    }
+    const section = scope ?? (view === 'today' || view === 'short-fuse' || view === 'loose' || view === 'objective' ? view : undefined)
+    onAct({ type: 'reorder', id: String(active.id), toIndex: to, scope: section })
   }
 
   useEffect(() => {
@@ -309,7 +312,7 @@ export function PanelView({
   }, [state.items])
 
   const counts: Record<View, number> = {
-    all: openCount,
+    all: openCount + assigned.length,
     today: groups.today.length,
     'short-fuse': groups['short-fuse'].length,
     loose: groups.loose.length,
@@ -385,8 +388,11 @@ export function PanelView({
         (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'K' || event.key === 'J')
       ) {
         event.preventDefault()
-        const index = flat.findIndex((item) => item.id === selectedId)
-        if (index >= 0) reorder(selectedId, index + (event.key === 'ArrowUp' || event.key === 'K' ? -1 : 1))
+        const selected = state.items.find((item) => item.id === selectedId)
+        if (!selected || selected.assignedAt) return
+        const pool = view === 'all' ? groups[selected.kind] : flat
+        const index = pool.findIndex((item) => item.id === selectedId)
+        if (index >= 0) reorder(selectedId, index + (event.key === 'ArrowUp' || event.key === 'K' ? -1 : 1), view === 'all' ? selected.kind : undefined)
       } else if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'k' || event.key === 'ArrowUp') {
         event.preventDefault()
         const index = Math.max(0, flat.findIndex((item) => item.id === selectedId))
@@ -417,7 +423,7 @@ export function PanelView({
     const selected = item.id === selectedId
     const exit = exiting[item.id]
     const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
-    const onStrip = view === 'all' && index === 0
+    const onStrip = item.id === ordered[0]?.id
     return (
       <SortableRow
         key={item.id}
@@ -544,14 +550,10 @@ export function PanelView({
                         setCutoffFor(item.id)
                       }}
                     >
-                      {view === 'all' && <KindIcon kind={item.kind} size={11} strokeWidth={2.25} className="shrink-0" />}
                       <span className="truncate">{itemStatus(item, now)}</span>
                     </button>
                   ) : (
-                    <>
-                      {view === 'all' && <KindIcon kind={item.kind} size={11} strokeWidth={2.25} className="shrink-0" />}
-                      <span className="truncate">{itemStatus(item, now)}</span>
-                    </>
+                    <span className="truncate">{itemStatus(item, now)}</span>
                   )}
                 </>
               )}
@@ -852,15 +854,53 @@ export function PanelView({
                   ))}
                 </ul>
               )
+            ) : view === 'all' ? (
+              allVisual.length === 0 ? (
+                <EmptyNote icon={List}>Nothing that can hurt you today. Add a line before it slips.</EmptyNote>
+              ) : (
+                <div>
+                  {KINDS.map((section) => {
+                    const items = groups[section]
+                    if (items.length === 0) return null
+                    const ids = items.map((item) => item.id)
+                    return (
+                      <section key={section} className="mb-4">
+                        <h2 className="mb-1 flex items-center gap-2 px-2 font-mono text-[11px] tracking-[0.14em] text-paper/45">
+                          <KindIcon kind={section} size={12} strokeWidth={2.25} />
+                          {KIND_LABEL[section]}
+                          <span className="text-paper/30">{items.length}</span>
+                        </h2>
+                        <DndContext
+                          sensors={sensors}
+                          collisionDetection={closestCenter}
+                          modifiers={[verticalOnly]}
+                          onDragEnd={(event) => onDragEnd(event, ids, section)}
+                        >
+                          <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+                            <ul className="flex flex-col gap-0.5">
+                              {items.map((item, index) => renderItem(item, index))}
+                            </ul>
+                          </SortableContext>
+                        </DndContext>
+                      </section>
+                    )
+                  })}
+                  {assigned.length > 0 && (
+                    <section>
+                      <h2 className="mb-1 flex items-center gap-2 px-2 font-mono text-[11px] tracking-[0.14em] text-paper/45">
+                        <UserRoundPlus size={12} strokeWidth={2.25} />
+                        Assigned
+                        <span className="text-paper/30">{assigned.length}</span>
+                      </h2>
+                      <ul className="flex flex-col gap-1">{assigned.map(renderAssigned)}</ul>
+                    </section>
+                  )}
+                </div>
+              )
             ) : flat.length === 0 ? (
-              <EmptyNote
-                icon={view === 'all' ? List : view === 'assigned' ? UserRoundPlus : undefined}
-                kind={view === 'all' || view === 'assigned' ? undefined : view}
-              >
-                {view === 'all'
-                  ? 'Nothing that can hurt you today. Add a line before it slips.'
-                  : view === 'assigned'
-                    ? 'Nothing is with someone else.'
+              <EmptyNote icon={view === 'assigned' ? UserRoundPlus : undefined} kind={view === 'assigned' ? undefined : view}>
+                {view === 'assigned'
+                  ? 'Nothing is with someone else.'
                   : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
               </EmptyNote>
             ) : view === 'assigned' ? (
