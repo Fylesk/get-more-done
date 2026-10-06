@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Action, HostSnapshot, Item, Kind, NudgePresentation, SnoozeChoice } from '@shared/types'
+import type { Action, HostSnapshot, Item, Kind, NudgePresentation, PersistedState, SnoozeChoice } from '@shared/types'
 import { HOTKEY_LABEL } from '@shared/types'
 import {
   canCollapse,
   canRoll,
   groupOpen,
   itemStatus,
+  ledgerFor,
   loosePile,
+  parkedToday,
   recentlyDone,
   ruleOptionsFromDebug,
   snoozeOptions,
@@ -14,8 +16,11 @@ import {
 import { calendarDaysFrom, dayKey, formatClock } from '@shared/time'
 import { Button } from '@/components/ui/button'
 import { Composer } from '@/components/Composer'
+import { CountTick } from '@/components/CountTick'
+import { FlashBar } from '@/components/FlashBar'
 import { NudgeView } from '@/components/NudgeView'
 import { WindowControls } from '@/components/WindowControls'
+import { cn } from '@/lib/utils'
 
 const KIND_BY_KEY: Kind[] = ['today', 'loose', 'short-fuse', 'objective']
 const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
@@ -44,6 +49,25 @@ const TABS: { id: View; label: string }[] = [
   { id: 'objective', label: 'Goals' },
   { id: 'done', label: 'Done' },
 ]
+
+type ExitKind = 'done' | 'snooze' | 'cut' | 'keep'
+
+function ledgerParts(state: PersistedState, now: Date): { text: string; signal: boolean }[] | null {
+  const ledger = ledgerFor(state, now)
+  const parked = parkedToday(state.items, now)
+  if (ledger.finished + ledger.rolled + ledger.cutLoose + ledger.stepsOnToday + parked === 0) return null
+  const parts = [
+    { text: `${ledger.finished} finished`, signal: false },
+    { text: `${ledger.rolled} rolled`, signal: ledger.rolled > 0 },
+  ]
+  if (parked > 0) parts.push({ text: `${parked} parked`, signal: true })
+  if (ledger.cutLoose > 0) parts.push({ text: `${ledger.cutLoose} cut loose`, signal: false })
+  if (ledger.stepsOnToday > 0) {
+    const count = ledger.stepsOnToday
+    parts.push({ text: `${count} ${count === 1 ? 'step' : 'steps'} on Today`, signal: false })
+  }
+  return parts
+}
 
 function doneWhen(item: Item, now: Date): string {
   if (!item.doneAt) return ''
@@ -77,10 +101,52 @@ export function PanelView({
   const [selectedId, setSelectedId] = useState<string | null>(flat[0]?.id ?? null)
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
+  const [exiting, setExiting] = useState<Record<string, ExitKind>>({})
+  const exitingRef = useRef<Record<string, ExitKind>>({})
+  const [slamming, setSlamming] = useState(false)
+  const slamLock = useRef(false)
+  const [intakeId, setIntakeId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const pile = loosePile(state.items)
   const openCount = ORDER.reduce((sum, section) => sum + groups[section].length, 0)
   const collapsible = canCollapse(state, now)
+
+  const ledger = ledgerParts(state, now)
+
+  function queueExit(id: string, kind: ExitKind, action: Action) {
+    if (exitingRef.current[id]) return
+    const ms = kind === 'done' ? 280 : kind === 'snooze' ? 220 : kind === 'cut' ? 240 : 180
+    exitingRef.current = { ...exitingRef.current, [id]: kind }
+    setExiting(exitingRef.current)
+    window.setTimeout(() => {
+      const next = { ...exitingRef.current }
+      delete next[id]
+      exitingRef.current = next
+      setExiting(next)
+      onAct(action)
+    }, ms)
+  }
+
+  function answerDone(id: string, fromNudge: boolean) {
+    if (fromNudge) {
+      if (slamLock.current) return
+      slamLock.current = true
+      setSlamming(true)
+      window.setTimeout(() => {
+        slamLock.current = false
+        setSlamming(false)
+        onAct({ type: 'done', id })
+      }, 180)
+      return
+    }
+    queueExit(id, 'done', { type: 'done', id })
+  }
+
+  function landStep(id: string, text?: string) {
+    setIntakeId(id)
+    window.setTimeout(() => setIntakeId((current) => (current === id ? null : current)), 400)
+    onAct(text === undefined ? { type: 'spawn-today', id } : { type: 'spawn-today', id, text })
+  }
 
   const counts: Record<View, number> = {
     all: openCount,
@@ -118,7 +184,7 @@ export function PanelView({
           else onAct({ type: 'snooze', id: nudge.item.id, choice })
         } else if ((event.key === 'd' || event.key === 'x') && nudge.item) {
           event.preventDefault()
-          onAct({ type: 'done', id: nudge.item.id })
+          answerDone(nudge.item.id, true)
         } else if (event.key === 'r' && nudge.allowRoll && nudge.item) {
           event.preventDefault()
           onAct({ type: 'roll', id: nudge.item.id })
@@ -152,7 +218,7 @@ export function PanelView({
         if (item) setSelectedId(item.id)
       } else if ((event.key === 'x' || event.key === 'd') && selectedId) {
         event.preventDefault()
-        onAct({ type: 'done', id: selectedId })
+        answerDone(selectedId, false)
       } else if (event.key === 's' && selectedId) {
         event.preventDefault()
         setSnoozeFor((current) => (current === selectedId ? null : selectedId))
@@ -161,19 +227,29 @@ export function PanelView({
         if (item && canRoll(item, now)) onAct({ type: 'roll', id: selectedId })
       } else if (SNOOZE_BY_KEY[event.key] && snoozeFor) {
         event.preventDefault()
-        onAct({ type: 'snooze', id: snoozeFor, choice: SNOOZE_BY_KEY[event.key] })
+        const id = snoozeFor
         setSnoozeFor(null)
+        queueExit(id, 'snooze', { type: 'snooze', id, choice: SNOOZE_BY_KEY[event.key] })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [collapsible, flat, nudge, now, onAct, selectedId, snoozeFor, view])
+  }, [answerDone, collapsible, flat, nudge, now, onAct, queueExit, selectedId, snoozeFor, view])
 
   function renderItem(item: Item) {
     const selected = item.id === selectedId
+    const exit = exiting[item.id]
     const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
     return (
-      <li key={item.id} className={selected ? 'bg-paper/5' : undefined}>
+      <li
+        key={item.id}
+        className={cn(
+          selected && 'bg-paper/5',
+          exit === 'snooze' && 'nag-snooze-exit',
+          exit === 'cut' && 'nag-row-collapse',
+          exit === 'keep' && 'nag-keep-exit',
+        )}
+      >
         <div className="flex items-start gap-2 border-b border-paper/10 py-1.5" onClick={() => setSelectedId(item.id)}>
           <Button
             type="button"
@@ -182,16 +258,19 @@ export function PanelView({
             className="mt-0.5 h-7 px-2"
             onClick={(event) => {
               event.stopPropagation()
-              onAct({ type: 'done', id: item.id })
+              answerDone(item.id, false)
             }}
           >
             Done
           </Button>
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-5">{item.text}</p>
-            <p className={`font-mono text-[11px] leading-4 ${item.rolledDays > 0 ? 'text-signal' : 'text-paper/55'}`}>
-              {itemStatus(item, now)}
+            <p className={cn('text-[15px] leading-5', exit === 'done' && 'text-paper/50 line-through decoration-paper/30')}>
+              {item.text}
             </p>
+            <p className={`font-mono text-[11px] leading-4 ${exit === 'done' ? 'text-paper/55' : item.rolledDays > 0 ? 'text-signal' : 'text-paper/55'}`}>
+              {exit === 'done' ? 'DONE' : itemStatus(item, now)}
+            </p>
+            {intakeId === item.id && <p className="font-mono text-[11px] text-paper/55">→ TODAY</p>}
             {item.consequence && (
               <p className="text-[12px] leading-4 text-paper/45">If this slips: {item.consequence}</p>
             )}
@@ -212,7 +291,7 @@ export function PanelView({
               </Button>
             )}
             {item.kind === 'objective' && item.nextStep && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'spawn-today', id: item.id })}>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => landStep(item.id)}>
                 On Today
               </Button>
             )}
@@ -220,13 +299,13 @@ export function PanelView({
         </div>
         {item.kind === 'loose' && pile.length > 7 && !item.keptAt && (
           <div className="flex gap-1 py-1">
-            <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'make-today', id: item.id })}>
+            <Button type="button" size="sm" variant="outline" onClick={() => queueExit(item.id, 'cut', { type: 'make-today', id: item.id })}>
               Today
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'delete', id: item.id })}>
+            <Button type="button" size="sm" variant="outline" onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}>
               Delete
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'keep', id: item.id })}>
+            <Button type="button" size="sm" variant="ghost" onClick={() => queueExit(item.id, 'keep', { type: 'keep', id: item.id })}>
               Keep
             </Button>
           </div>
@@ -240,15 +319,20 @@ export function PanelView({
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  onAct({ type: 'snooze', id: item.id, choice: choice.choice })
                   setSnoozeFor(null)
+                  queueExit(item.id, 'snooze', { type: 'snooze', id: item.id, choice: choice.choice })
                 }}
               >
                 <span className="font-mono text-[10px] opacity-60">{index + 1}</span>
                 {choice.label}
               </Button>
             ))}
-            <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'delete', id: item.id })}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}
+            >
               Delete
             </Button>
           </div>
@@ -260,7 +344,21 @@ export function PanelView({
   return (
     <div className="flex h-full flex-col bg-ink text-paper">
       <header className="drag flex items-center justify-between gap-2 border-b border-paper/15 py-1 pl-3 pr-1">
-        <span className="font-mono text-[12px] tracking-[0.18em]">WORK NAG</span>
+        <div className="min-w-0 flex-1">
+          <span className="font-mono text-[12px] tracking-[0.18em]">WORK NAG</span>
+          {ledger && (
+            <p className="truncate font-mono text-[10px] leading-4 tracking-wide text-paper/55">
+              <CountTick token={ledger.map((part) => part.text).join('|')}>
+                {ledger.map((part, index) => (
+                  <span key={part.text}>
+                    {index > 0 ? ' · ' : ''}
+                    <span className={part.signal ? 'text-signal' : undefined}>{part.text}</span>
+                  </span>
+                ))}
+              </CountTick>
+            </p>
+          )}
+        </div>
         <div className="flex items-center gap-1">
           <Button
             type="button"
@@ -277,6 +375,8 @@ export function PanelView({
 
       {host.loadError && <p className="no-drag border-b border-signal px-3 py-2 text-sm text-signal">{host.loadError}</p>}
 
+      {!nudge && <FlashBar flash={state.flash} />}
+
       {nudge ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <NudgeView
@@ -284,11 +384,12 @@ export function PanelView({
             now={now}
             rules={rules}
             debug={debug}
-            onDone={(id) => onAct({ type: 'done', id })}
+            slamming={slamming}
+            onDone={(id) => answerDone(id, true)}
             onRoll={(id) => onAct({ type: 'roll', id })}
             onSnooze={(id, choice) => onAct({ type: 'snooze', id, choice })}
             onSnoozePrune={(choice) => onAct({ type: 'snooze-prune', choice })}
-            onSpawn={(id, text) => onAct({ type: 'spawn-today', id, text })}
+            onSpawn={(id, text) => landStep(id, text)}
             onCheckIn={(id, text) => onAct({ type: 'check-in', id, text })}
             onMakeToday={(id) => onAct({ type: 'make-today', id })}
             onDelete={(id) => onAct({ type: 'delete', id })}
@@ -318,7 +419,9 @@ export function PanelView({
                     active ? 'border-signal text-paper' : 'border-transparent text-paper/55 hover:text-paper'
                   }`}
                 >
-                  <span className="font-mono text-[15px] leading-none">{counts[tab.id]}</span>
+                  <CountTick token={counts[tab.id]} className="font-mono text-[15px] leading-none">
+                    {counts[tab.id]}
+                  </CountTick>
                   <span>{tab.label}</span>
                 </button>
               )

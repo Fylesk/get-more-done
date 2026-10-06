@@ -55,6 +55,21 @@ export interface PendingNudge {
   firedAt: string
 }
 
+/** Facts for the local day. Costs (rolled, parked) are not wins. */
+export interface DayLedger {
+  day: string
+  finished: number
+  rolled: number
+  cutLoose: number
+  stepsOnToday: number
+  nudgeFinished: number
+}
+
+export interface FlashNote {
+  text: string
+  at: string
+}
+
 export interface PersistedState {
   version: 1
   items: Item[]
@@ -67,6 +82,8 @@ export interface PersistedState {
   pendingNudge?: PendingNudge
   window?: WindowSpot
   shortcutsCreated?: boolean
+  dayLedger?: DayLedger
+  flash?: FlashNote
 }
 
 export interface RuleOptions {

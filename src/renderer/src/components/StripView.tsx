@@ -1,4 +1,5 @@
 import type { Action, StripModel } from '@shared/types'
+import { CountTick } from '@/components/CountTick'
 import { WindowControls } from '@/components/WindowControls'
 
 export function StripView({
@@ -22,7 +23,9 @@ export function StripView({
         }`}
         onClick={onOpen}
       >
-        <span className="shrink-0 font-mono text-[12px] tracking-[0.14em]">{strip.todayCount} TODAY</span>
+        <span className="shrink-0 font-mono text-[12px] tracking-[0.14em]">
+          <CountTick token={strip.todayCount}>{strip.todayCount}</CountTick> TODAY
+        </span>
         <span className="truncate text-[14px] leading-none">{strip.line}</span>
         {strip.meetingMute && (
           <span className={`shrink-0 font-mono text-[10px] tracking-[0.14em] ${strip.alert ? 'text-ink' : 'text-signal'}`}>

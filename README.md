@@ -21,6 +21,8 @@ The strip and the panel both have `–` (minimize) and `×` (close to the tray).
 
 The panel's tabs filter the list: All, Today, Fuse, Loose, Goals, and Done. Each tab shows its count. Done lists the last 7 days, and each entry has Undo.
 
+Under the title, a one-line ledger keeps today's facts: finished, rolled, parked, loose cuts, and steps dropped onto Today. Rolled and parked show in red. They are costs. Snoozing, keeping, and adding a line do not count as progress. Finishing the last Today item sets the strip to "Nothing on Today." A short line under the header confirms a cleared day, a nudge answered with Done, a loose pile back under 7, or an objective's next piece landing on Today. Marking done strikes the row. Snoozing fades it. The third nudge still shakes; Done stops the shake.
+
 Once each morning the panel opens by itself until you acknowledge the list.
 
 **Nudges escalate.** Each item's first two nudges of the day are ordinary Windows notifications. Clicking one opens the panel on that item. The third is the full MSN nudge: the panel jumps to the front, shakes, and plays a sound, and from then on that item keeps getting the full nudge for the rest of the day. Loose taps and weekly objective questions stay as notifications. If a notification can't be shown, the panel opens quietly instead.

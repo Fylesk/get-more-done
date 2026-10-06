@@ -1,6 +1,8 @@
 import type {
   DataAction,
+  DayLedger,
   Evaluation,
+  FlashNote,
   Item,
   Kind,
   ModalPlan,
@@ -124,6 +126,7 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
     .filter((item) => shortFuseTiming(item, now) === 'inside-24h')
     .sort((a, b) => urgencyScore(b, now) - urgencyScore(a, now))
   const hot = hottestItem(state.items, now)
+  const hotFuse = overdue.length > 0 || inside.length > 0
 
   let line = 'Nothing that can hurt you today.'
   if (overdue[0]) line = `${overdue[0].text} is overdue.`
@@ -139,12 +142,15 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
         : hot.text
   }
 
+  const finishedToday = state.dayLedger?.day === dayKey(now) ? state.dayLedger.finished : 0
+  if (!alert && !hotFuse && todayCount === 0 && finishedToday > 0) line = 'Nothing on Today.'
+
   return {
     todayCount,
     line,
     alert,
     meetingMute: state.meetingMute,
-    hotFuse: overdue.length > 0 || inside.length > 0,
+    hotFuse,
   }
 }
 
@@ -534,6 +540,54 @@ export function canCollapse(state: PersistedState, now: Date): boolean {
   return false
 }
 
+export function ledgerFor(state: PersistedState, now: Date): DayLedger {
+  const key = dayKey(now)
+  const current = state.dayLedger
+  if (!current || current.day !== key) {
+    return { day: key, finished: 0, rolled: 0, cutLoose: 0, stepsOnToday: 0, nudgeFinished: 0 }
+  }
+  return current
+}
+
+/** Snoozes today, summed across items. A cost, not a win. */
+export function parkedToday(items: Item[], now: Date): number {
+  const key = dayKey(now)
+  return items.reduce((sum, item) => (item.snoozeDay === key ? sum + item.snoozesToday : sum), 0)
+}
+
+function bumpLedger(
+  state: PersistedState,
+  now: Date,
+  delta: Partial<Pick<DayLedger, 'finished' | 'rolled' | 'cutLoose' | 'stepsOnToday' | 'nudgeFinished'>>,
+): PersistedState {
+  const base = ledgerFor(state, now)
+  const add = (key: keyof typeof delta) => Math.max(0, (base[key] ?? 0) + (delta[key] ?? 0))
+  return {
+    ...state,
+    dayLedger: {
+      day: dayKey(now),
+      finished: add('finished'),
+      rolled: add('rolled'),
+      cutLoose: add('cutLoose'),
+      stepsOnToday: add('stepsOnToday'),
+      nudgeFinished: add('nudgeFinished'),
+    },
+  }
+}
+
+function withFlash(state: PersistedState, text: string, now: Date): PersistedState {
+  const flash: FlashNote = { text, at: now.toISOString() }
+  return { ...state, flash }
+}
+
+function looseCutFlash(before: PersistedState, after: PersistedState, now: Date): PersistedState {
+  const was = loosePile(before.items).length
+  const left = loosePile(after.items).length
+  if (was <= LOOSE_PRUNE_AFTER || left >= was) return after
+  const text = left <= LOOSE_PRUNE_AFTER ? 'Pile is back under 7.' : `Cut. Still ${left} loose.`
+  return withFlash(after, text, now)
+}
+
 export function doneTodayCount(items: Item[], now: Date): number {
   const key = dayKey(now)
   return items.filter((item) => item.doneAt && dayKey(new Date(item.doneAt)) === key).length
@@ -673,20 +727,11 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
     case 'add':
       return addItem(state, action, now)
     case 'done':
-      return clearItemPending(
-        {
-          ...state,
-          items: state.items.map((item) => (item.id === action.id && !item.doneAt ? { ...item, doneAt: now.toISOString() } : item)),
-        },
-        action.id,
-      )
+      return finishItem(state, action.id, now)
     case 'undo-done':
-      return {
-        ...state,
-        items: state.items.map((item) => (item.id === action.id ? { ...item, doneAt: undefined } : item)),
-      }
+      return undoDone(state, action.id, now)
     case 'delete':
-      return maybeClearPrune(clearItemPending({ ...state, items: state.items.filter((item) => item.id !== action.id) }, action.id))
+      return deleteItem(state, action.id, now)
     case 'snooze':
       return snoozeItem(state, action.id, action.choice, now, opts)
     case 'roll':
@@ -699,22 +744,7 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
         ),
       })
     case 'make-today':
-      return maybeClearPrune({
-        ...state,
-        items: state.items.map((item) =>
-          item.id === action.id
-            ? {
-                ...item,
-                kind: 'today',
-                cutoff: defaultTodayCutoff(now).toISOString(),
-                keptAt: undefined,
-                dueAt: undefined,
-                consequence: undefined,
-                targetDate: undefined,
-              }
-            : item,
-        ),
-      })
+      return makeToday(state, action.id, now)
     case 'ack-morning':
       return { ...state, lastMorningAckDate: dayKey(now) }
     case 'toggle-mute':
@@ -737,6 +767,80 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
     default:
       return state
   }
+}
+
+function finishItem(state: PersistedState, id: string, now: Date): PersistedState {
+  const item = state.items.find((entry) => entry.id === id && !entry.doneAt)
+  if (!item) return state
+  const nudged = state.pendingNudge?.itemId === id
+  const parked = item.snoozeDay === dayKey(now) ? item.snoozesToday : 0
+  let next = clearItemPending(
+    {
+      ...state,
+      items: state.items.map((entry) => (entry.id === id ? { ...entry, doneAt: now.toISOString() } : entry)),
+    },
+    id,
+  )
+  next = bumpLedger(next, now, { finished: 1, nudgeFinished: nudged ? 1 : 0 })
+  const todayLeft = openItems(next.items).filter((entry) => entry.kind === 'today').length
+  if (item.kind === 'today' && todayLeft === 0 && (next.dayLedger?.finished ?? 0) > 0) {
+    const rolled = next.dayLedger?.rolled ?? 0
+    const text =
+      rolled > 0 ? `Today is empty. You still rolled ${rolled} earlier.` : 'Today is empty. You finished it.'
+    return withFlash(next, text, now)
+  }
+  if (nudged) {
+    return withFlash(next, parked >= 2 ? 'Done. Finally.' : "Done. That's the right answer.", now)
+  }
+  return next
+}
+
+function undoDone(state: PersistedState, id: string, now: Date): PersistedState {
+  const item = state.items.find((entry) => entry.id === id && entry.doneAt)
+  if (!item?.doneAt) return state
+  const sameDay = dayKey(new Date(item.doneAt)) === dayKey(now)
+  let next: PersistedState = {
+    ...state,
+    items: state.items.map((entry) => (entry.id === id ? { ...entry, doneAt: undefined } : entry)),
+    flash: undefined,
+  }
+  if (sameDay) next = bumpLedger(next, now, { finished: -1 })
+  return next
+}
+
+function deleteItem(state: PersistedState, id: string, now: Date): PersistedState {
+  const item = state.items.find((entry) => entry.id === id)
+  if (!item) return state
+  let next = maybeClearPrune(clearItemPending({ ...state, items: state.items.filter((entry) => entry.id !== id) }, id))
+  if (item.kind === 'loose' && !item.doneAt) {
+    next = bumpLedger(next, now, { cutLoose: 1 })
+    next = looseCutFlash(state, next, now)
+  }
+  return next
+}
+
+function makeToday(state: PersistedState, id: string, now: Date): PersistedState {
+  const item = state.items.find((entry) => entry.id === id && !entry.doneAt)
+  if (!item) return state
+  let next = maybeClearPrune({
+    ...state,
+    items: state.items.map((entry) =>
+      entry.id === id
+        ? {
+            ...entry,
+            kind: 'today' as const,
+            cutoff: defaultTodayCutoff(now).toISOString(),
+            keptAt: undefined,
+            dueAt: undefined,
+            consequence: undefined,
+            targetDate: undefined,
+          }
+        : entry,
+    ),
+  })
+  if (item.kind !== 'loose') return next
+  next = bumpLedger(next, now, { cutLoose: 1 })
+  return looseCutFlash(state, next, now)
 }
 
 function addItem(state: PersistedState, action: Extract<DataAction, { type: 'add' }>, now: Date): PersistedState {
@@ -800,7 +904,7 @@ function rollItem(state: PersistedState, id: string, now: Date): PersistedState 
     }
     return item
   })
-  return clearItemPending({ ...state, items }, id)
+  return bumpLedger(clearItemPending({ ...state, items, flash: undefined }, id), now, { rolled: 1 })
 }
 
 function spawnToday(state: PersistedState, id: string, text: string | undefined, now: Date): PersistedState {
@@ -813,7 +917,7 @@ function spawnToday(state: PersistedState, id: string, text: string | undefined,
   const items = state.items.map((item) =>
     item.id === id ? { ...item, nextStep: step.slice(0, TEXT_LIMIT), lastCheckInAt: now.toISOString(), ignoredCheckIns: 0 } : item,
   )
-  return clearItemPending({ ...state, items: [...items, today] }, id)
+  return withFlash(bumpLedger(clearItemPending({ ...state, items: [...items, today] }, id), now, { stepsOnToday: 1 }), 'Next piece is on Today.', now)
 }
 
 function checkIn(state: PersistedState, id: string, text: string, now: Date): PersistedState {
@@ -890,7 +994,32 @@ export function normalizeState(raw: unknown): PersistedState {
     pendingNudge: value.pendingNudge,
     window: value.window,
     shortcutsCreated: value.shortcutsCreated === true,
+    dayLedger: normalizeLedger(value.dayLedger),
+    flash: normalizeFlash(value.flash),
   }
+}
+
+function normalizeLedger(raw: unknown): DayLedger | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const value = raw as Partial<DayLedger>
+  if (typeof value.day !== 'string' || !value.day) return undefined
+  const count = (entry: unknown) => (typeof entry === 'number' && Number.isFinite(entry) && entry > 0 ? Math.floor(entry) : 0)
+  return {
+    day: value.day,
+    finished: count(value.finished),
+    rolled: count(value.rolled),
+    cutLoose: count(value.cutLoose),
+    stepsOnToday: count(value.stepsOnToday),
+    nudgeFinished: count(value.nudgeFinished),
+  }
+}
+
+function normalizeFlash(raw: unknown): FlashNote | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const value = raw as Partial<FlashNote>
+  if (typeof value.text !== 'string' || !value.text.trim()) return undefined
+  if (typeof value.at !== 'string') return undefined
+  return { text: value.text.trim().slice(0, TEXT_LIMIT), at: value.at }
 }
 
 export function sampleState(now: Date): PersistedState {

@@ -82,3 +82,67 @@
 .shake {
   animation: nag-shake 0.55s linear 5;
 }
+
+@keyframes nag-count-tick {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.35;
+  }
+}
+
+.nag-count-tick {
+  animation: nag-count-tick 0.2s linear;
+}
+
+@keyframes nag-flash-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.nag-flash-enter {
+  animation: nag-flash-in 0.12s linear;
+}
+
+@keyframes nag-snooze-exit {
+  to {
+    opacity: 0.4;
+    transform: translateY(3px);
+  }
+}
+
+.nag-snooze-exit {
+  animation: nag-snooze-exit 0.22s linear forwards;
+}
+
+@keyframes nag-keep-exit {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.nag-keep-exit {
+  animation: nag-keep-exit 0.18s linear forwards;
+}
+
+@keyframes nag-row-collapse {
+  to {
+    opacity: 0;
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+
+.nag-row-collapse {
+  overflow: hidden;
+  animation: nag-row-collapse 0.24s linear forwards;
+}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { cn } from '@/lib/utils'
 import type { NudgePresentation, SnoozeChoice } from '@shared/types'
 import { snoozeOptions } from '@shared/urgency'
 import type { RuleOptions } from '@shared/types'
@@ -17,6 +18,7 @@ export function NudgeView({
   now,
   rules,
   debug,
+  slamming,
   onDone,
   onRoll,
   onSnooze,
@@ -31,6 +33,7 @@ export function NudgeView({
   now: Date
   rules: RuleOptions
   debug: boolean
+  slamming: boolean
   onDone: (id: string) => void
   onRoll: (id: string) => void
   onSnooze: (id: string, choice: SnoozeChoice) => void
@@ -42,9 +45,16 @@ export function NudgeView({
   onKeep: (id: string) => void
 }) {
   const [step, setStep] = useState(nudge.item?.nextStep ?? '')
+  const [rowExit, setRowExit] = useState<Record<string, 'cut' | 'keep'>>({})
   const already = nudge.reason === 'loose-prune' ? 0 : nudge.snoozesToday
   const options = snoozeOptions(already, now, rules)
-  const shaking = nudge.intensity === 'shake'
+  const shaking = nudge.intensity === 'shake' && !slamming
+
+  function rowAct(id: string, kind: 'cut' | 'keep', run: () => void) {
+    if (rowExit[id]) return
+    setRowExit((current) => ({ ...current, [id]: kind }))
+    window.setTimeout(run, kind === 'cut' ? 240 : 180)
+  }
 
   return (
     <div className={`no-drag flex h-full flex-col px-4 py-3 ${shaking ? 'shake' : ''}`}>
@@ -89,16 +99,23 @@ export function NudgeView({
       {nudge.reason === 'loose-prune' && (
         <ul className="mt-3 flex max-h-64 flex-col gap-2 overflow-y-auto">
           {nudge.pruneItems.map((item) => (
-            <li key={item.id} className="border border-paper/15 p-2">
+            <li
+              key={item.id}
+              className={cn(
+                'border border-paper/15 p-2',
+                rowExit[item.id] === 'cut' && 'nag-row-collapse',
+                rowExit[item.id] === 'keep' && 'nag-keep-exit',
+              )}
+            >
               <p className="text-sm">{item.text}</p>
               <div className="mt-2 flex gap-2">
-                <Button size="sm" onClick={() => onMakeToday(item.id)}>
+                <Button size="sm" onClick={() => rowAct(item.id, 'cut', () => onMakeToday(item.id))}>
                   Today
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => onDelete(item.id)}>
+                <Button size="sm" variant="outline" onClick={() => rowAct(item.id, 'cut', () => onDelete(item.id))}>
                   Delete
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => onKeep(item.id)}>
+                <Button size="sm" variant="ghost" onClick={() => rowAct(item.id, 'keep', () => onKeep(item.id))}>
                   Keep
                 </Button>
               </div>
@@ -109,8 +126,11 @@ export function NudgeView({
 
       <div className="mt-4 flex flex-col gap-2">
         {nudge.item && nudge.reason !== 'loose-prune' && (
-          <Button className="w-full justify-between" onClick={() => onDone(nudge.item!.id)}>
-            <span>{nudge.askNextStep ? 'Objective done' : 'Done'}</span>
+          <Button
+            className={cn('w-full justify-between', slamming && 'bg-paper text-ink hover:bg-paper')}
+            onClick={() => onDone(nudge.item!.id)}
+          >
+            <span>{slamming ? 'DONE' : nudge.askNextStep ? 'Objective done' : 'Done'}</span>
             <span className="font-mono text-xs opacity-70">d</span>
           </Button>
         )}

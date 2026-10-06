@@ -467,3 +467,155 @@ describe('sample day', () => {
     expect(sample.items.find((item) => item.kind === 'short-fuse')?.consequence).toBe('people get paid late')
   })
 })
+
+describe('day ledger', () => {
+  const now = at(2026, 10, 7, 16, 0)
+
+  it('counts a finish, and not a snooze or an add', () => {
+    const item = todayItem(now, at(2026, 10, 7, 18))
+    const added = applyAction(state([item]), { type: 'add', kind: 'loose', text: 'Buy tape' }, now)
+    expect(added.dayLedger).toBeUndefined()
+    const parked = applyAction(state([item]), { type: 'snooze', id: 'today', choice: '10m' }, now)
+    expect(parked.dayLedger).toBeUndefined()
+    expect(parked.flash).toBeUndefined()
+    const done = applyAction(state([item]), { type: 'done', id: 'today' }, now)
+    expect(done.dayLedger).toMatchObject({ finished: 1, rolled: 0, nudgeFinished: 0 })
+    expect(done.flash?.text).toBe('Today is empty. You finished it.')
+    expect(evaluate(done, now).strip.line).toBe('Nothing on Today.')
+    expect(evaluate(done, now).strip.todayCount).toBe(0)
+  })
+
+  it('does not call the strip clear when a fuse is still hot', () => {
+    const item = todayItem(now, at(2026, 10, 7, 18))
+    const fuse = createItem({
+      kind: 'short-fuse',
+      text: 'Payroll',
+      now,
+      dueAt: at(2026, 10, 7, 18).toISOString(),
+      id: 'fuse',
+    })
+    const done = applyAction(state([item, fuse]), { type: 'done', id: 'today' }, now)
+    const strip = evaluate(done, now).strip
+    expect(strip.todayCount).toBe(0)
+    expect(strip.hotFuse).toBe(true)
+    expect(strip.line).toBe('Payroll is due inside a day.')
+  })
+
+  it('names a rolled day in the clear line, and treats roll as a cost', () => {
+    const first = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'One' })
+    const second = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Two' })
+    const rolled = applyAction(state([first, second]), { type: 'roll', id: 'a' }, at(2026, 10, 7, 18, 5))
+    expect(rolled.dayLedger?.rolled).toBe(1)
+    expect(rolled.flash).toBeUndefined()
+    const one = applyAction(rolled, { type: 'done', id: 'a' }, at(2026, 10, 7, 18, 6))
+    expect(one.flash).toBeUndefined()
+    const done = applyAction(one, { type: 'done', id: 'b' }, at(2026, 10, 7, 18, 7))
+    expect(done.flash?.text).toBe('Today is empty. You still rolled 1 earlier.')
+    expect(done.dayLedger).toMatchObject({ finished: 2, rolled: 1 })
+  })
+
+  it('answers a nudge with done, and stays quiet on snooze', () => {
+    const item = todayItem(now, at(2026, 10, 7, 18), { snoozesToday: 2, snoozeDay: dayKey(now) })
+    const pending = {
+      ...state([item]),
+      pendingNudge: {
+        reason: 'today-late' as const,
+        intensity: 'shake' as const,
+        itemId: 'today',
+        firedAt: now.toISOString(),
+      },
+    }
+    const snoozed = applyAction(pending, { type: 'snooze', id: 'today', choice: '1h' }, now)
+    expect(snoozed.flash).toBeUndefined()
+    expect(snoozed.dayLedger?.nudgeFinished ?? 0).toBe(0)
+    const done = applyAction(pending, { type: 'done', id: 'today' }, now)
+    expect(done.dayLedger?.nudgeFinished).toBe(1)
+    expect(done.flash?.text).toBe('Today is empty. You finished it.')
+  })
+
+  it('says finally when a nudged item was parked and Today is not empty', () => {
+    const nudged = todayItem(now, at(2026, 10, 7, 18), { id: 'hot', snoozesToday: 2, snoozeDay: dayKey(now) })
+    const other = todayItem(now, at(2026, 10, 7, 18), { id: 'other', text: 'Still here' })
+    const pending = {
+      ...state([nudged, other]),
+      pendingNudge: {
+        reason: 'today-late' as const,
+        intensity: 'shake' as const,
+        itemId: 'hot',
+        firedAt: now.toISOString(),
+      },
+    }
+    const done = applyAction(pending, { type: 'done', id: 'hot' }, now)
+    expect(done.flash?.text).toBe('Done. Finally.')
+    const plain = todayItem(now, at(2026, 10, 7, 18), { id: 'hot' })
+    const quiet = applyAction(
+      {
+        ...state([plain, other]),
+        pendingNudge: {
+          reason: 'today-late' as const,
+          intensity: 'quiet' as const,
+          itemId: 'hot',
+          firedAt: now.toISOString(),
+        },
+      },
+      { type: 'done', id: 'hot' },
+      now,
+    )
+    expect(quiet.flash?.text).toBe("Done. That's the right answer.")
+  })
+
+  it('undoes a same-day finish and drops the clear line', () => {
+    const item = todayItem(now, at(2026, 10, 7, 18))
+    const done = applyAction(state([item]), { type: 'done', id: 'today' }, now)
+    const undone = applyAction(done, { type: 'undo-done', id: 'today' }, now)
+    expect(undone.dayLedger?.finished).toBe(0)
+    expect(undone.flash).toBeUndefined()
+    expect(evaluate(undone, now).strip.line).not.toBe('Nothing on Today.')
+  })
+
+  it('resets the ledger on the next calendar day', () => {
+    const item = todayItem(now, at(2026, 10, 7, 18))
+    const later = todayItem(addDays(now, 1), at(2026, 10, 8, 18), { id: 'next', text: 'Tomorrow' })
+    const done = applyAction(state([item, later]), { type: 'done', id: 'today' }, now)
+    const next = applyAction(done, { type: 'done', id: 'next' }, addDays(now, 1))
+    expect(next.dayLedger).toMatchObject({ day: dayKey(addDays(now, 1)), finished: 1, rolled: 0 })
+  })
+
+  it('flashes a loose cut only when the pile was over 7, and never for keep', () => {
+    const loose = Array.from({ length: 8 }, (_, index) =>
+      createItem({ kind: 'loose', text: `Loose ${index}`, now, createdAt: addDays(now, -4), id: `l${index}` }),
+    )
+    const cut = applyAction(state(loose), { type: 'delete', id: 'l0' }, now)
+    expect(cut.dayLedger?.cutLoose).toBe(1)
+    expect(cut.flash?.text).toBe('Pile is back under 7.')
+    const still = applyAction(state(loose), { type: 'make-today', id: 'l0' }, now)
+    expect(still.dayLedger?.cutLoose).toBe(1)
+    const nine = [
+      ...loose,
+      createItem({ kind: 'loose', text: 'Loose extra', now, createdAt: addDays(now, -4), id: 'lx' }),
+    ]
+    const over = applyAction(state(nine), { type: 'delete', id: 'lx' }, now)
+    expect(over.flash?.text).toBe('Cut. Still 8 loose.')
+    const kept = applyAction(state(loose), { type: 'keep', id: 'l0' }, now)
+    expect(kept.dayLedger).toBeUndefined()
+    expect(kept.flash).toBeUndefined()
+  })
+
+  it('lands a next step on Today and ignores a check-in that stays on the objective', () => {
+    const objective = createItem({
+      kind: 'objective',
+      text: 'Close the write-up',
+      now,
+      targetDate: at(2026, 10, 20, 18).toISOString(),
+      nextStep: 'Draft the risks',
+      id: 'obj',
+    })
+    const saved = applyAction(state([objective]), { type: 'check-in', id: 'obj', text: 'Draft the risks' }, now)
+    expect(saved.dayLedger).toBeUndefined()
+    expect(saved.flash).toBeUndefined()
+    const spawned = applyAction(state([objective]), { type: 'spawn-today', id: 'obj' }, now)
+    expect(spawned.dayLedger?.stepsOnToday).toBe(1)
+    expect(spawned.flash?.text).toBe('Next piece is on Today.')
+    expect(spawned.items.some((item) => item.kind === 'today' && item.text === 'Draft the risks')).toBe(true)
+  })
+})
