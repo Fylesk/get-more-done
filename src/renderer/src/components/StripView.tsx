@@ -1,13 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellOff, Check, CornerDownLeft, Flame, MessageCircle, Mic, Plus, X } from 'lucide-react'
 import { pickDoneLine } from '@shared/doneLines'
-import type { Action, StripModel } from '@shared/types'
+import { KIND_LABEL, KINDS, type Action, type Kind, type StripModel } from '@shared/types'
+import { addDays, endOfWorkday } from '@shared/time'
 import { CountTick } from '@/components/CountTick'
+import { KindIcon } from '@/components/KindIcon'
 import { Mark } from '@/components/Mark'
 import { WindowControls } from '@/components/WindowControls'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+
+const PLACEHOLDER: Record<Kind, string> = {
+  today: 'Today task',
+  'short-fuse': 'Short fuse, due tomorrow 6pm',
+  loose: 'Loose task',
+  objective: 'Objective, target in 14 days',
+}
 
 export function StripView({
   strip,
@@ -21,6 +30,7 @@ export function StripView({
   onAct: (action: Action) => void
 }) {
   const [adding, setAdding] = useState(false)
+  const [kind, setKind] = useState<Kind | null>(null)
   const [text, setText] = useState('')
   const [cheer, setCheer] = useState<string | null>(null)
   const finishing = useRef(false)
@@ -28,28 +38,41 @@ export function StripView({
   const alert = strip.alert
 
   useEffect(() => {
-    if (adding) inputRef.current?.focus()
-  }, [adding])
+    if (adding && kind) inputRef.current?.focus()
+  }, [adding, kind])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'
       if (typing) return
+      if (adding && event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+        return
+      }
+      const picked = adding && !kind ? KINDS[Number(event.key) - 1] : undefined
+      if (picked) {
+        event.preventDefault()
+        setKind(picked)
+        return
+      }
       if ((event.key === 'd' || event.key === 'x') && strip.focusId) {
         event.preventDefault()
         finish(strip.focusId)
       } else if (event.key === 'n' || event.key === '+') {
         event.preventDefault()
+        setKind(null)
         setAdding(true)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onAct, strip.focusId])
+  }, [adding, kind, onAct, strip.focusId])
 
   function cancel() {
     setText('')
+    setKind(null)
     setAdding(false)
   }
 
@@ -66,8 +89,15 @@ export function StripView({
 
   function submit() {
     const line = text.trim()
-    if (!line) return
-    onAct({ type: 'add', kind: 'today', text: line })
+    if (!line || !kind) return
+    const now = new Date()
+    if (kind === 'short-fuse') {
+      onAct({ type: 'add', kind, text: line, dueAt: endOfWorkday(addDays(now, 1)).toISOString() })
+    } else if (kind === 'objective') {
+      onAct({ type: 'add', kind, text: line, targetDate: endOfWorkday(addDays(now, 14)).toISOString() })
+    } else {
+      onAct({ type: 'add', kind, text: line })
+    }
     cancel()
   }
 
@@ -84,41 +114,78 @@ export function StripView({
       <Mark size={22} tone={alert ? 'ink' : 'signal'} />
 
       {adding ? (
-        <form
-          className="no-drag flex min-w-0 flex-1 items-center gap-1.5"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submit()
-          }}
-        >
-          <Input
-            ref={inputRef}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                cancel()
-              }
+        kind ? (
+          <form
+            className="no-drag flex min-w-0 flex-1 items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault()
+              submit()
             }}
-            placeholder="New Today task"
-            aria-label="New task"
-            maxLength={180}
-            className={cn('h-9', alert && 'border-ink/30 bg-ink/10 text-ink placeholder:text-ink/50 focus-visible:border-ink')}
-          />
-          <Button
-            type="submit"
-            size="icon"
-            className={cn('h-9 w-9', alert && 'bg-ink text-paper hover:bg-ink/90')}
-            title="Add (Enter)"
-            aria-label="Add"
           >
-            <CornerDownLeft size={16} strokeWidth={2.25} />
-          </Button>
-          <Button type="button" size="icon" variant="ghost" className={cn('h-9 w-9', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
-            <X size={16} strokeWidth={2.25} />
-          </Button>
-        </form>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={cn('h-9 shrink-0 gap-1 px-2 text-[11px]', alert && 'border-ink/30 text-ink hover:border-ink hover:bg-ink/10')}
+              title="Change category"
+              aria-label={`Category: ${KIND_LABEL[kind]}. Change category`}
+              onClick={() => setKind(null)}
+            >
+              <KindIcon kind={kind} size={13} strokeWidth={2.25} className={alert ? undefined : 'text-signal'} />
+              {KIND_LABEL[kind]}
+            </Button>
+            <Input
+              ref={inputRef}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  cancel()
+                }
+              }}
+              placeholder={PLACEHOLDER[kind]}
+              aria-label={`New ${KIND_LABEL[kind]} task`}
+              maxLength={180}
+              className={cn('h-9', alert && 'border-ink/30 bg-ink/10 text-ink placeholder:text-ink/50 focus-visible:border-ink')}
+            />
+            <Button
+              type="submit"
+              size="icon"
+              className={cn('h-9 w-9', alert && 'bg-ink text-paper hover:bg-ink/90')}
+              title="Add (Enter)"
+              aria-label="Add"
+            >
+              <CornerDownLeft size={16} strokeWidth={2.25} />
+            </Button>
+            <Button type="button" size="icon" variant="ghost" className={cn('h-9 w-9', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
+              <X size={16} strokeWidth={2.25} />
+            </Button>
+          </form>
+        ) : (
+          <div className="no-drag flex min-w-0 flex-1 items-center gap-1" role="group" aria-label="Category">
+            {KINDS.map((option, index) => (
+              <Button
+                key={option}
+                type="button"
+                size="sm"
+                variant="outline"
+                className={cn(
+                  'h-8 min-w-0 flex-1 gap-1 px-1.5 text-[11px]',
+                  alert ? 'border-ink/30 text-ink hover:border-ink hover:bg-ink/10' : 'text-paper/80',
+                )}
+                title={`${KIND_LABEL[option]} (${index + 1})`}
+                onClick={() => setKind(option)}
+              >
+                <KindIcon kind={option} size={13} strokeWidth={2.25} className={alert ? undefined : 'text-signal'} />
+                <span className="truncate">{KIND_LABEL[option]}</span>
+              </Button>
+            ))}
+            <Button type="button" size="icon" variant="ghost" className={cn('h-8 w-8 shrink-0', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
+              <X size={16} strokeWidth={2.25} />
+            </Button>
+          </div>
+        )
       ) : (
         <>
           <button
@@ -195,9 +262,12 @@ export function StripView({
             size="icon"
             variant="ghost"
             className={cn('no-drag', ghost)}
-            title="Add a Today task (n)"
+            title="Add a task (n)"
             aria-label="Add a task"
-            onClick={() => setAdding(true)}
+            onClick={() => {
+              setKind(null)
+              setAdding(true)
+            }}
           >
             <Plus size={17} strokeWidth={2.25} />
           </Button>
