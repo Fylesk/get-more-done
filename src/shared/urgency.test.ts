@@ -151,6 +151,17 @@ describe('today', () => {
     const next = applyAction(state([item]), { type: 'roll', id: 'today' }, now)
     expect(next.items[0].rolledDays).toBe(0)
   })
+
+  it('changes a Today cutoff when asked, and keeps the day', () => {
+    const now = at(2026, 10, 7, 11, 0)
+    const item = todayItem(now, at(2026, 10, 7, 18))
+    const next = applyAction(state([item]), { type: 'set-cutoff', id: 'today', at: at(2026, 10, 7, 16, 30).toISOString() }, now)
+    const cutoff = new Date(next.items[0].cutoff!)
+    expect(cutoff.getHours()).toBe(16)
+    expect(cutoff.getMinutes()).toBe(30)
+    expect(dayKey(cutoff)).toBe(dayKey(now))
+    expect(itemStatus(next.items[0], now)).toBe('by 4:30pm')
+  })
 })
 
 describe('loose', () => {

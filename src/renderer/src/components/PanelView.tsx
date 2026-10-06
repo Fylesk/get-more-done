@@ -27,7 +27,7 @@ import {
   snoozeOptions,
 } from '@shared/urgency'
 import { pickDoneLine } from '@shared/doneLines'
-import { calendarDaysFrom, dayKey, formatClock } from '@shared/time'
+import { calendarDaysFrom, dateInputValue, dayKey, formatClock, fromDateAndTime, timeInputValue } from '@shared/time'
 import {
   ArrowUpToLine,
   Bell,
@@ -91,7 +91,7 @@ function SortableRow({
   id: string
   disabled?: boolean
   className?: string
-  children: (dragging: boolean) => ReactNode
+  children: (dragging: boolean, handle: Record<string, unknown>) => ReactNode
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled })
   const style: CSSProperties = {
@@ -102,17 +102,13 @@ function SortableRow({
     <li
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
-      aria-roledescription="Draggable task"
       className={cn(
         className,
-        !disabled && 'cursor-grab touch-none',
         isDragging &&
           'relative z-10 cursor-grabbing bg-surface shadow-[0_8px_24px_rgba(0,0,0,0.45),0_0_0_1px_var(--color-signal)]',
       )}
     >
-      {children(isDragging)}
+      {children(isDragging, { ...attributes, ...listeners })}
     </li>
   )
 }
@@ -239,6 +235,7 @@ export function PanelView({
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
   const [assignFor, setAssignFor] = useState<string | null>(null)
+  const [cutoffFor, setCutoffFor] = useState<string | null>(null)
   const [exiting, setExiting] = useState<Record<string, ExitKind>>({})
   const exitingRef = useRef<Record<string, ExitKind>>({})
   const [slamming, setSlamming] = useState(false)
@@ -435,7 +432,7 @@ export function PanelView({
           exit === 'keep' && 'nag-keep-exit',
         )}
       >
-        {(dragging) => (
+        {(dragging, handle) => (
         <>
         {exit === 'done' && (
           <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg bg-signal pr-4 text-ink">
@@ -443,15 +440,18 @@ export function PanelView({
           </div>
         )}
         <div className="flex items-center gap-2 py-2 pl-1 pr-1.5" onClick={() => setSelectedId(item.id)}>
-          <GripVertical
-            size={15}
-            strokeWidth={2.25}
-            aria-hidden
+          <button
+            type="button"
             className={cn(
-              'shrink-0 text-paper/40 transition-opacity',
+              'no-drag flex h-8 w-5 shrink-0 cursor-grab items-center justify-center text-paper/40 active:cursor-grabbing',
               dragging ? 'text-signal opacity-100' : selected ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
             )}
-          />
+            title="Drag to reorder"
+            aria-label="Drag to reorder"
+            {...handle}
+          >
+            <GripVertical size={15} strokeWidth={2.25} />
+          </button>
 
           <button
             type="button"
@@ -498,8 +498,61 @@ export function PanelView({
                 'DONE'
               ) : (
                 <>
-                  {view === 'all' && <KindIcon kind={item.kind} size={11} strokeWidth={2.25} className="shrink-0" />}
-                  <span className="truncate">{itemStatus(item, now)}</span>
+                  {cutoffFor === item.id && item.kind === 'today' && item.cutoff ? (
+                    <input
+                      type="time"
+                      autoFocus
+                      aria-label="Cutoff"
+                      defaultValue={timeInputValue(new Date(item.cutoff))}
+                      className="no-drag h-6 w-28 rounded border border-signal bg-ink px-1 text-[11px] text-paper outline-none"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') setCutoffFor(null)
+                      }}
+                      onChange={(event) => {
+                        const next = fromDateAndTime(dateInputValue(new Date(item.cutoff!)), event.target.value)
+                        if (!next) return
+                        onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
+                        setCutoffFor(null)
+                      }}
+                    />
+                  ) : cutoffFor === item.id && item.kind === 'short-fuse' && item.dueAt ? (
+                    <input
+                      type="datetime-local"
+                      autoFocus
+                      aria-label="Due"
+                      defaultValue={`${dateInputValue(new Date(item.dueAt))}T${timeInputValue(new Date(item.dueAt))}`}
+                      className="no-drag h-6 w-44 rounded border border-signal bg-ink px-1 text-[11px] text-paper outline-none"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') setCutoffFor(null)
+                      }}
+                      onChange={(event) => {
+                        const next = new Date(event.target.value)
+                        if (!Number.isFinite(next.getTime())) return
+                        onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
+                        setCutoffFor(null)
+                      }}
+                    />
+                  ) : item.kind === 'today' || item.kind === 'short-fuse' ? (
+                    <button
+                      type="button"
+                      className="no-drag flex min-w-0 items-center gap-1.5 text-left underline decoration-transparent underline-offset-2 hover:decoration-current"
+                      title="Change the cutoff"
+                      onPointerDown={(event) => {
+                        event.stopPropagation()
+                        setCutoffFor(item.id)
+                      }}
+                    >
+                      {view === 'all' && <KindIcon kind={item.kind} size={11} strokeWidth={2.25} className="shrink-0" />}
+                      <span className="truncate">{itemStatus(item, now)}</span>
+                    </button>
+                  ) : (
+                    <>
+                      {view === 'all' && <KindIcon kind={item.kind} size={11} strokeWidth={2.25} className="shrink-0" />}
+                      <span className="truncate">{itemStatus(item, now)}</span>
+                    </>
+                  )}
                 </>
               )}
             </p>

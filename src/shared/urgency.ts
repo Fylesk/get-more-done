@@ -844,8 +844,24 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
       }
     case 'delete-recurring':
       return { ...state, recurring: state.recurring.filter((template) => template.id !== action.id) }
+    case 'set-cutoff':
+      return setCutoff(state, action.id, action.at)
     default:
       return state
+  }
+}
+
+function setCutoff(state: PersistedState, id: string, at: string): PersistedState {
+  const when = new Date(at)
+  if (!Number.isFinite(when.getTime())) return state
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if (item.id !== id || item.doneAt) return item
+      if (item.kind === 'today') return { ...item, cutoff: when.toISOString() }
+      if (item.kind === 'short-fuse') return { ...item, dueAt: when.toISOString() }
+      return item
+    }),
   }
 }
 

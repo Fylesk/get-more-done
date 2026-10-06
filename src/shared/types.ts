@@ -241,6 +241,7 @@ export type DataAction =
   | { type: 'add-recurring'; template: RecurringDraft }
   | { type: 'toggle-recurring'; id: string }
   | { type: 'delete-recurring'; id: string }
+  | { type: 'set-cutoff'; id: string; at: string }
 
 export type Action =
   | DataAction
