@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellOff, Check, CornerDownLeft, Flame, Mic, Plus, X } from 'lucide-react'
+import { pickDoneLine } from '@shared/doneLines'
 import type { Action, StripModel } from '@shared/types'
 import { CountTick } from '@/components/CountTick'
 import { Mark } from '@/components/Mark'
@@ -19,6 +20,8 @@ export function StripView({
 }) {
   const [adding, setAdding] = useState(false)
   const [text, setText] = useState('')
+  const [cheer, setCheer] = useState<string | null>(null)
+  const finishing = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const alert = strip.alert
 
@@ -33,7 +36,7 @@ export function StripView({
       if (typing) return
       if ((event.key === 'd' || event.key === 'x') && strip.focusId) {
         event.preventDefault()
-        onAct({ type: 'done', id: strip.focusId })
+        finish(strip.focusId)
       } else if (event.key === 'n' || event.key === '+') {
         event.preventDefault()
         setAdding(true)
@@ -46,6 +49,17 @@ export function StripView({
   function cancel() {
     setText('')
     setAdding(false)
+  }
+
+  function finish(id: string) {
+    if (finishing.current) return
+    finishing.current = true
+    setCheer(pickDoneLine())
+    window.setTimeout(() => {
+      finishing.current = false
+      setCheer(null)
+      onAct({ type: 'done', id })
+    }, 700)
   }
 
   function submit() {
@@ -101,7 +115,7 @@ export function StripView({
         <>
           <button
             type="button"
-            className="no-drag group flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pr-2 text-left"
+            className="no-drag group relative flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md py-1.5 pr-2 text-left"
             onClick={onOpen}
             title="Open the list"
           >
@@ -129,6 +143,11 @@ export function StripView({
                 )}
               </span>
             )}
+            {cheer && (
+              <span className="nag-done-banner pointer-events-none absolute inset-0 flex items-center justify-end rounded-md bg-signal pr-3 text-[14px] font-semibold tracking-tight text-ink">
+                {cheer}
+              </span>
+            )}
           </button>
 
           {strip.focusId && (
@@ -140,7 +159,7 @@ export function StripView({
                 alert && 'bg-ink text-paper hover:bg-ink/90',
               )}
               title="Done (d)"
-              onClick={() => onAct({ type: 'done', id: strip.focusId! })}
+              onClick={() => finish(strip.focusId!)}
             >
               <Check size={15} strokeWidth={2.75} />
               Done

@@ -26,6 +26,7 @@ import {
   ruleOptionsFromDebug,
   snoozeOptions,
 } from '@shared/urgency'
+import { pickDoneLine } from '@shared/doneLines'
 import { calendarDaysFrom, dayKey, formatClock } from '@shared/time'
 import {
   ArrowUpToLine,
@@ -225,6 +226,7 @@ export function PanelView({
   const exitingRef = useRef<Record<string, ExitKind>>({})
   const [slamming, setSlamming] = useState(false)
   const slamLock = useRef(false)
+  const cheerRef = useRef<Record<string, string>>({})
   const [intakeId, setIntakeId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const pile = loosePile(state.items)
@@ -235,7 +237,7 @@ export function PanelView({
 
   function queueExit(id: string, kind: ExitKind, action: Action) {
     if (exitingRef.current[id]) return
-    const ms = kind === 'done' ? 280 : kind === 'snooze' ? 220 : kind === 'cut' ? 240 : 180
+    const ms = kind === 'done' ? 820 : kind === 'snooze' ? 220 : kind === 'cut' ? 240 : 180
     exitingRef.current = { ...exitingRef.current, [id]: kind }
     setExiting(exitingRef.current)
     window.setTimeout(() => {
@@ -259,6 +261,7 @@ export function PanelView({
       }, 180)
       return
     }
+    if (!cheerRef.current[id]) cheerRef.current[id] = pickDoneLine()
     queueExit(id, 'done', { type: 'done', id })
   }
 
@@ -401,6 +404,7 @@ export function PanelView({
         className={cn(
           'group rounded-lg transition-colors',
           selected ? 'bg-paper/[0.07]' : 'hover:bg-paper/[0.04]',
+          exit === 'done' && 'relative nag-done-exit',
           exit === 'snooze' && 'nag-snooze-exit',
           exit === 'cut' && 'nag-row-collapse',
           exit === 'keep' && 'nag-keep-exit',
@@ -408,6 +412,11 @@ export function PanelView({
       >
         {(dragging) => (
         <>
+        {exit === 'done' && (
+          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg bg-signal pr-4 text-ink">
+            <span className="text-[15px] font-semibold tracking-tight">{cheerRef.current[item.id]}</span>
+          </div>
+        )}
         <div className="flex items-center gap-2 py-2 pl-1 pr-1.5" onClick={() => setSelectedId(item.id)}>
           <GripVertical
             size={15}

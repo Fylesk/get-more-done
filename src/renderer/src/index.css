@@ -146,3 +146,37 @@
   overflow: hidden;
   animation: nag-row-collapse 0.24s linear forwards;
 }
+
+@keyframes nag-done-banner {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.nag-done-banner {
+  animation: nag-done-banner 0.46s cubic-bezier(0.16, 0.84, 0.28, 1) forwards;
+}
+
+@keyframes nag-done-leave {
+  0%,
+  68% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    max-height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
+.nag-done-exit {
+  overflow: hidden;
+  max-height: 8rem;
+  animation: nag-done-leave 0.82s linear forwards;
+}

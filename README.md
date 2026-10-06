@@ -19,7 +19,7 @@ A thin always-on-top strip shows the Today count and the first open task in your
 
 The strip and the panel both have minimize and close (to the tray). The panel also has a chevron to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
 
-Each kind has one icon everywhere: a sun for Today, a flame for Short fuse, an inbox for Loose, and a target for Objective. The circle on a row marks it done. The mark is a rounded signal-red tile with an exclamation point, and the app icon is the same shape. Corners are rounded throughout to match Windows 11 windows. Icons are [Lucide](https://lucide.dev).
+Each kind has one icon everywhere: a sun for Today, a flame for Short fuse, an inbox for Loose, and a target for Objective. The circle on a row marks it done. A red banner then slides across the row from the right with a short line, and the row drops away. The lines live in `src/shared/doneLines.ts`. The mark is a rounded signal-red tile with an exclamation point, and the app icon is the same shape. Corners are rounded throughout to match Windows 11 windows. Icons are [Lucide](https://lucide.dev).
 
 The four kinds have the same names and the same order in the tabs and in the add form: Today, Short fuse, Loose, Objective. The tabs are All, those four, and Done, and each tab shows its count. All has its own order, and that order decides the strip. Each kind tab keeps a separate order, so sorting Today does not change All, and sorting All does not change Today. A new task lands at the top of both. Done lists the last 7 days, and each entry has Undo.
 
