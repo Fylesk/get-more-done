@@ -31,6 +31,8 @@ Once each morning the panel opens by itself until you acknowledge the list.
 
 **Meeting mute** turns shakes into a red strip and holds notifications, except an overdue short fuse, which keeps going.
 
+**Auto mute.** While any app is using the mic or camera, Work Nag turns meeting mute on by itself. It reads the same Windows privacy record that drives the mic and camera icons in the taskbar (`HKCU\...\CapabilityAccessManager\ConsentStore`), about every 4 seconds, with no extra permission. The mute button shows the reason, for example "Mic · Teams", and the strip shows a mic icon. The mute lifts after the mic and camera have been quiet for 20 seconds, so a brief drop mid-call does not unmute you. If you unmute during a call, it stays unmuted until that call ends. A mute you turn on by hand is never lifted automatically. Turn the whole thing off from the footer ("Auto mute") or the tray item "Mute when the mic or camera is on".
+
 Snooze choices are 10 minutes, 1 hour, after lunch (1:15pm, or 90 minutes if lunch has passed), and tomorrow morning (8:30am). Snoozes are counted. After 2 in a day the gaps halve. After 4 the copy gets blunt and “tomorrow morning” stops being a way out.
 
 ## Develop
@@ -96,6 +98,7 @@ The first launch also puts a "Work Nag" shortcut on the desktop and in the Start
 
 This repo can run the strip, the panel, and a debug nudge on Linux. These behaviors need a real Windows session:
 
+- Auto mute against real calls: Teams (new and classic), Zoom, and a call in Chrome or Edge, which is reported as the browser. Also check that IT policy does not block reading the privacy store.
 - The NSIS installer and the logon autostart registry entry.
 - Stealing focus from a foreground app, always-on-top against a full-screen window, and the global hotkey.
 - The tray icon, the shake moving the native window, and the nudge sound on the default audio device.

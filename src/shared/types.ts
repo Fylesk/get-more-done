@@ -98,6 +98,20 @@ export interface PersistedState {
   shortcutsCreated?: boolean
   dayLedger?: DayLedger
   flash?: FlashNote
+  /** Turn meeting mute on while the mic or camera is in use. */
+  autoMute: boolean
+  /** Who turned meeting mute on. Only an automatic mute is lifted automatically. */
+  muteSource?: 'auto' | 'manual'
+  /** The user lifted an automatic mute during a call. Hold off until the devices go quiet. */
+  autoMuteHeld?: boolean
+  /** What triggered the automatic mute, e.g. "Mic · Teams". */
+  muteNote?: string
+}
+
+export interface DeviceUse {
+  mic: boolean
+  camera: boolean
+  apps: string[]
 }
 
 export interface RuleOptions {
@@ -125,6 +139,8 @@ export interface StripModel {
   focusId?: string
   alert: boolean
   meetingMute: boolean
+  /** Set when the mic or camera turned meeting mute on. */
+  muteNote?: string
   hotFuse: boolean
 }
 
@@ -179,6 +195,7 @@ export type DataAction =
   | { type: 'ack-morning' }
   | { type: 'toggle-mute' }
   | { type: 'set-autostart'; on: boolean }
+  | { type: 'set-auto-mute'; on: boolean }
   | { type: 'set-next-step'; id: string; text: string }
   | { type: 'spawn-today'; id: string; text?: string }
   | { type: 'check-in'; id: string; text: string }

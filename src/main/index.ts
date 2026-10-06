@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -13,7 +14,8 @@ import {
   shell,
   type NativeImage,
 } from 'electron'
-import { HOTKEY, IPC, type Action, type HostSnapshot, type ModalPlan } from '../shared/types'
+import { HOTKEY, IPC, type Action, type DeviceUse, type HostSnapshot, type ModalPlan } from '../shared/types'
+import { applyDeviceUse, appsUsingDevice, CONSENT_STORE } from '../shared/devices'
 import {
   applyAction,
   canCollapse,
@@ -75,6 +77,8 @@ let state = emptyState()
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let shakeLock = false
 const liveToasts = new Set<Notification>()
+let devicesQuietSince = Date.now()
+let devicePolling = false
 const APP_ID = 'app.worknag.desktop'
 
 const gotLock = app.requestSingleInstanceLock()
@@ -318,6 +322,66 @@ function addDesktopIcon(): void {
   }
 }
 
+/** A lifted mute lets a held shake through right away. */
+function afterMuteChange(): void {
+  if (!state.meetingMute) {
+    const view = nudgeView(state, new Date())
+    if (view?.intensity === 'shake') {
+      showNudge(view.reason, 'shake')
+      return
+    }
+  }
+  broadcast()
+}
+
+function queryDevice(device: 'microphone' | 'webcam'): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg',
+      ['query', `${CONSENT_STORE}\\${device}`, '/s'],
+      { windowsHide: true, timeout: 4_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout) => resolve(error ? [] : appsUsingDevice(stdout)),
+    )
+  })
+}
+
+/** `WORK_NAG_FAKE_DEVICES` points at a file like "mic Teams" so the rule can be tried off Windows. */
+async function readDevices(): Promise<DeviceUse | null> {
+  const fake = process.env.WORK_NAG_FAKE_DEVICES
+  if (fake) {
+    const words = (fs.existsSync(fake) ? fs.readFileSync(fake, 'utf8') : '').split(/\s+/).filter(Boolean)
+    return {
+      mic: words.includes('mic'),
+      camera: words.includes('camera'),
+      apps: words.filter((word) => word !== 'mic' && word !== 'camera'),
+    }
+  }
+  if (process.platform !== 'win32') return null
+  const [mic, camera] = await Promise.all([queryDevice('microphone'), queryDevice('webcam')])
+  return { mic: mic.length > 0, camera: camera.length > 0, apps: [...new Set([...mic, ...camera])] }
+}
+
+async function pollDevices(): Promise<void> {
+  if (devicePolling || !state.autoMute) return
+  devicePolling = true
+  try {
+    const use = await readDevices()
+    if (!use) return
+    const now = Date.now()
+    if (use.mic || use.camera) devicesQuietSince = now
+    const before = state
+    state = applyDeviceUse(state, use, now - devicesQuietSince)
+    if (state === before) return
+    persist()
+    console.log(`auto-mute ${state.meetingMute ? 'on' : 'off'}${state.muteNote ? ` (${state.muteNote})` : ''}`)
+    afterMuteChange()
+  } catch (error) {
+    console.error('device check failed', error)
+  } finally {
+    devicePolling = false
+  }
+}
+
 function hideToTray(): void {
   if (!win || win.isDestroyed()) return
   if (trayOk) win.hide()
@@ -356,9 +420,18 @@ function rebuildTray(): void {
       click: () => {
         state = applyAction(state, { type: 'toggle-mute' }, new Date(), ruleOptionsFromDebug(debug))
         persist()
-        const view = nudgeView(state, new Date())
-        if (!state.meetingMute && view?.intensity === 'shake') showNudge(view.reason, 'shake')
-        else broadcast()
+        afterMuteChange()
+      },
+    },
+    {
+      label: 'Mute when the mic or camera is on',
+      type: 'checkbox',
+      checked: state.autoMute,
+      click: () => {
+        state = applyAction(state, { type: 'set-auto-mute', on: !state.autoMute }, new Date(), ruleOptionsFromDebug(debug))
+        persist()
+        afterMuteChange()
+        void pollDevices()
       },
     },
     ...(process.platform === 'win32'
@@ -489,12 +562,10 @@ function handleAction(action: Action): HostSnapshot {
     layout()
   }
   if (action.type === 'set-autostart') applyAutostart(action.on)
-  if (action.type === 'toggle-mute' && !state.meetingMute) {
-    const view = nudgeView(state, new Date())
-    if (view?.intensity === 'shake') {
-      showNudge(view.reason, 'shake')
-      return snapshot()
-    }
+  if (action.type === 'toggle-mute' || action.type === 'set-auto-mute') {
+    afterMuteChange()
+    if (action.type === 'set-auto-mute') void pollDevices()
+    return snapshot()
   }
   broadcast()
   return snapshot()
@@ -604,6 +675,8 @@ if (gotLock) app.whenReady().then(async () => {
       if (state.pendingNudge) lastShake = new Date(state.pendingNudge.firedAt).getTime()
       tick()
       setInterval(tick, debug ? 3_000 : 20_000)
+      void pollDevices()
+      setInterval(() => void pollDevices(), 4_000)
     })()
   })
 })

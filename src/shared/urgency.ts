@@ -54,6 +54,7 @@ export function emptyState(): PersistedState {
     items: [],
     meetingMute: false,
     autostart: true,
+    autoMute: true,
     pruneSnoozes: 0,
   }
 }
@@ -149,6 +150,7 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
     focusId,
     alert,
     meetingMute: state.meetingMute,
+    muteNote: state.meetingMute && state.muteSource === 'auto' ? state.muteNote : undefined,
     hotFuse,
   }
 }
@@ -769,9 +771,26 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
     case 'ack-morning':
       return { ...state, lastMorningAckDate: dayKey(now) }
     case 'toggle-mute':
-      return { ...state, meetingMute: !state.meetingMute }
+      if (state.meetingMute) {
+        return {
+          ...state,
+          meetingMute: false,
+          muteSource: undefined,
+          muteNote: undefined,
+          autoMuteHeld: state.muteSource === 'auto' ? true : state.autoMuteHeld,
+        }
+      }
+      return { ...state, meetingMute: true, muteSource: 'manual', muteNote: undefined }
     case 'set-autostart':
       return { ...state, autostart: action.on }
+    case 'set-auto-mute':
+      if (action.on) return { ...state, autoMute: true }
+      return {
+        ...state,
+        autoMute: false,
+        autoMuteHeld: undefined,
+        ...(state.muteSource === 'auto' ? { meetingMute: false, muteSource: undefined, muteNote: undefined } : {}),
+      }
     case 'set-next-step':
       return {
         ...state,
@@ -1084,6 +1103,10 @@ export function normalizeState(raw: unknown): PersistedState {
     shortcutsCreated: value.shortcutsCreated === true,
     dayLedger: normalizeLedger(value.dayLedger),
     flash: normalizeFlash(value.flash),
+    autoMute: value.autoMute !== false,
+    muteSource: value.muteSource === 'auto' || value.muteSource === 'manual' ? value.muteSource : undefined,
+    autoMuteHeld: value.autoMuteHeld === true ? true : undefined,
+    muteNote: typeof value.muteNote === 'string' ? value.muteNote.slice(0, 80) : undefined,
   }
 }
 

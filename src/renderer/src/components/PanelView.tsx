@@ -36,6 +36,8 @@ import {
   CheckCheck,
   Clock,
   GripVertical,
+  Mic,
+  Video,
   List,
   Pin,
   Trash2,
@@ -567,12 +569,26 @@ export function PanelView({
             type="button"
             size="sm"
             variant={state.meetingMute ? 'default' : 'ghost'}
-            className="no-drag h-7 gap-1.5 rounded-full px-2.5"
-            title="Meeting mute (m)"
+            className="no-drag h-7 max-w-[13rem] gap-1.5 rounded-full px-2.5"
+            title={
+              state.muteSource === 'auto'
+                ? `Muted because: ${state.muteNote ?? 'mic or camera in use'}. Click to unmute for this call (m).`
+                : 'Meeting mute (m)'
+            }
             onClick={() => onAct({ type: 'toggle-mute' })}
           >
-            {state.meetingMute ? <BellOff size={14} strokeWidth={2.25} /> : <Bell size={14} strokeWidth={2.25} />}
-            {state.meetingMute ? 'In a meeting' : 'Mute'}
+            {state.meetingMute ? (
+              state.muteSource === 'auto' ? (
+                state.muteNote?.startsWith('Camera') ? <Video size={14} strokeWidth={2.25} /> : <Mic size={14} strokeWidth={2.25} />
+              ) : (
+                <BellOff size={14} strokeWidth={2.25} />
+              )
+            ) : (
+              <Bell size={14} strokeWidth={2.25} />
+            )}
+            <span className="truncate">
+              {state.meetingMute ? (state.muteSource === 'auto' ? state.muteNote ?? 'In a meeting' : 'In a meeting') : 'Mute'}
+            </span>
           </Button>
           <span className="h-5 w-px bg-paper/15" aria-hidden />
           <WindowControls onAct={onAct} canCollapse={collapsible} expanded />
@@ -699,6 +715,15 @@ export function PanelView({
         </span>
         <span className="flex shrink-0 items-center gap-2">
           {debug && <span className="text-signal">DEBUG</span>}
+          <button
+            type="button"
+            className="flex items-center gap-1 hover:text-paper"
+            title="Turn meeting mute on while the mic or camera is in use"
+            onClick={() => onAct({ type: 'set-auto-mute', on: !state.autoMute })}
+          >
+            <Mic size={11} strokeWidth={2.25} aria-hidden />
+            {state.autoMute ? 'Auto mute' : 'Auto mute off'}
+          </button>
           <button type="button" className="hover:text-paper" onClick={() => onAct({ type: 'set-autostart', on: !state.autostart })}>
             {state.autostart ? 'Starts at logon' : 'Logon off'}
           </button>

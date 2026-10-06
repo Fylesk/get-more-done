@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BellOff, Check, CornerDownLeft, Flame, Plus, X } from 'lucide-react'
+import { BellOff, Check, CornerDownLeft, Flame, Mic, Plus, X } from 'lucide-react'
 import type { Action, StripModel } from '@shared/types'
 import { CountTick } from '@/components/CountTick'
 import { Mark } from '@/components/Mark'
@@ -121,7 +121,13 @@ export function StripView({
               {strip.line}
             </span>
             {strip.meetingMute && (
-              <BellOff size={14} strokeWidth={2.25} className={cn('shrink-0', alert ? 'text-ink' : 'text-signal')} aria-label="Meeting mute on" />
+              <span title={strip.muteNote ? `Muted: ${strip.muteNote}` : 'Meeting mute on'} className="flex shrink-0">
+                {strip.muteNote ? (
+                  <Mic size={14} strokeWidth={2.25} className={alert ? 'text-ink' : 'text-signal'} aria-label={`Muted: ${strip.muteNote}`} />
+                ) : (
+                  <BellOff size={14} strokeWidth={2.25} className={alert ? 'text-ink' : 'text-signal'} aria-label="Meeting mute on" />
+                )}
+              </span>
             )}
           </button>
 
