@@ -1,0 +1,85 @@
+# Work Nag
+
+A Windows desktop list that stays on screen. It holds today's work, short-fuse deadlines, loose tasks, and medium objectives, and it interrupts you the way MSN Nudge did: the panel comes forward, the window shakes, a short sound plays, and the only answers are Done or a real snooze.
+
+No account. No sync. The list is a JSON file on disk.
+
+## The four kinds
+
+Urgency comes from the kind and the clock. There is no priority field.
+
+- **Today.** Has a cutoff, default 6pm local. Nothing rolls forward by itself. At the cutoff you finish it or roll it, and the item shows how many days it has been rolled.
+- **Loose.** No date. After it sits for 3 days it gets one quiet tap a day, never a shake on a timer. More than 7 open loose tasks (ones you have not marked “keep”) produce a prune prompt: put one on Today, delete it, or keep it on purpose.
+- **Short fuse.** A due date, plus an optional “if this slips” line that shows up in the nudge. Quiet until it is close: one morning mention while it is 2–7 days out, a morning and an afternoon shake the day before, and on the due day it behaves like Today. Overdue short-fuse items ignore meeting mute.
+- **Objective.** An outcome, a target date, and a next step. Once a week it asks “what is the next physical piece?” and that step can be dropped onto Today. Two ignored check-ins turn the poke into a real nudge. An objective with no next step is treated as fiction.
+
+## What you see
+
+A thin always-on-top strip shows the Today count and the single hottest item. If a short-fuse item is due within 24 hours, the strip says so in a sentence. Click the strip, or press `Ctrl+Shift+Space`, to open the panel. Closing the window does not quit. Quit is on the tray menu. The window remembers which monitor it was on and where you put it.
+
+Once each morning the panel opens by itself until you acknowledge the list.
+
+**Meeting mute** turns shakes into a red strip, except an overdue short fuse, which keeps shaking.
+
+Snooze choices are 10 minutes, 1 hour, after lunch (1:15pm, or 90 minutes if lunch has passed), and tomorrow morning (8:30am). Snoozes are counted. After 2 in a day the gaps halve. After 4 the copy gets blunt and “tomorrow morning” stops being a way out.
+
+## Develop
+
+Node 20 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+If the window never appears on Linux, the sandbox sometimes cannot use shared memory. Run `ELECTRON_DISABLE_SANDBOX=1 npm run dev` there. The Windows build does not need that.
+
+`npm run dev:debug` (or `--debug` / `WORK_NAG_DEBUG=1`) forces the late-day and “getting close” windows open at any hour, and compresses snooze times and repeat gaps so a nudge can fire without waiting until 3pm. The first launch with an empty data file also seeds a sample list. A later debug launch will not overwrite a list you already have.
+
+```bash
+npm test
+npm run typecheck
+```
+
+Urgency, snooze escalation, rollover, and the morning rule live in `src/shared/urgency.ts`. That module does not import Electron. The tests are in `src/shared/urgency.test.ts`.
+
+The dev list is stored at Electron's `userData` path, `work-nag.json`. On Windows that is `%APPDATA%\work-nag\work-nag.json`. Set `WORK_NAG_DATA` to point at a different file.
+
+In dev, autostart is not registered (so `npm run dev` does not attach itself to logon). The packaged app turns it on.
+
+## Run a build
+
+```bash
+npm run build
+npm start
+```
+
+## Windows installer
+
+The installer is an NSIS package built with electron-builder. On a Windows machine:
+
+```bash
+npm install
+npm run dist:win
+```
+
+The setup executable is written to `release/`. It is a per-user install (so it can register a logon entry under the current user) and it asks for the install directory.
+
+On first launch of the packaged app, Work Nag registers itself to start at Windows logon via Electron's login item settings (`HKCU\...\CurrentVersion\Run`). The footer switch “Starts at logon” and the same flag in the data file turn that off or on. Quit from the tray icon; closing the strip only collapses the panel.
+
+## Keys
+
+- `Ctrl+Shift+Space` opens or closes the panel from anywhere.
+- `1`–`4` pick Today, Loose, Short fuse, Objective. In a text field, use `Ctrl+1` through `Ctrl+4`.
+- `Enter` adds the line.
+- `j` / `k` move through the list. `x` marks done. `s` snoozes. `r` rolls, once the cutoff has passed. `m` toggles meeting mute. `Esc` returns to the strip.
+- During a nudge there is no dismiss. `d` is done, `r` rolls when that is allowed, and `1`–`4` are the snooze times.
+
+## What still needs a Windows machine
+
+This repo can run the strip, the panel, and a debug nudge on Linux. These behaviors need a real Windows session:
+
+- The NSIS installer and the logon autostart registry entry.
+- Stealing focus from a foreground app, always-on-top against a full-screen window, and the global hotkey.
+- The tray icon, the shake moving the native window, and the nudge sound on the default audio device.
+- Remembering the right monitor after a dock or display change.

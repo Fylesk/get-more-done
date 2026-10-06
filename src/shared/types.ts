@@ -1,0 +1,171 @@
+export type Kind = 'today' | 'loose' | 'short-fuse' | 'objective'
+
+export type SnoozeChoice = '10m' | '1h' | 'after-lunch' | 'tomorrow-morning'
+
+export type NudgeReason =
+  | 'overdue-short-fuse'
+  | 'today-cutoff'
+  | 'short-fuse-cutoff'
+  | 'short-fuse-due-today'
+  | 'today-late'
+  | 'short-fuse-day-before'
+  | 'objective-escalated'
+  | 'short-fuse-morning'
+  | 'objective-weekly'
+  | 'loose-prune'
+  | 'loose-tap'
+
+export interface Item {
+  id: string
+  kind: Kind
+  text: string
+  createdAt: string
+  doneAt?: string
+  cutoff?: string
+  rolledDays: number
+  dueAt?: string
+  consequence?: string
+  targetDate?: string
+  nextStep?: string
+  lastCheckInAt?: string
+  ignoredCheckIns: number
+  snoozeUntil?: string
+  snoozeCount: number
+  snoozesToday: number
+  snoozeDay?: string
+  lastNudgeAt?: string
+  firedSlots: string[]
+  keptAt?: string
+  sourceObjectiveId?: string
+}
+
+export interface WindowSpot {
+  x: number
+  y: number
+  displayId: number
+}
+
+export interface PendingNudge {
+  reason: NudgeReason
+  intensity: 'shake' | 'quiet'
+  itemId?: string
+  slot?: string
+  firedAt: string
+}
+
+export interface PersistedState {
+  version: 1
+  items: Item[]
+  meetingMute: boolean
+  autostart: boolean
+  lastMorningAckDate?: string
+  pruneSnoozeUntil?: string
+  pruneSnoozes: number
+  pruneSnoozeDay?: string
+  pendingNudge?: PendingNudge
+  window?: WindowSpot
+}
+
+export interface RuleOptions {
+  /** Open late-day and "getting close" windows so a nudge can fire at any hour. */
+  forceWindows?: boolean
+  /** Shrink snooze lengths and repeat gaps. */
+  compressTime?: boolean
+}
+
+export interface ModalPlan {
+  reason: NudgeReason
+  intensity: 'shake' | 'quiet'
+  itemId?: string
+  slot?: string
+  priority: number
+}
+
+export interface StripModel {
+  todayCount: number
+  line: string
+  alert: boolean
+  meetingMute: boolean
+  hotFuse: boolean
+}
+
+export interface Evaluation {
+  strip: StripModel
+  modal: ModalPlan | null
+}
+
+export interface NudgeMessage {
+  headline: string
+  detail?: string
+  snoozeLine?: string
+}
+
+export interface NudgePresentation {
+  reason: NudgeReason
+  intensity: 'shake' | 'quiet'
+  item: Item | null
+  message: NudgeMessage
+  allowRoll: boolean
+  pruneItems: Item[]
+  askNextStep: boolean
+  snoozesToday: number
+  ignoresMute: boolean
+}
+
+export interface SnoozeOption {
+  choice: SnoozeChoice
+  label: string
+  hint: string
+  until: string
+}
+
+export type DataAction =
+  | {
+      type: 'add'
+      kind: Kind
+      text: string
+      cutoff?: string
+      dueAt?: string
+      consequence?: string
+      targetDate?: string
+      nextStep?: string
+    }
+  | { type: 'done'; id: string }
+  | { type: 'delete'; id: string }
+  | { type: 'snooze'; id: string; choice: SnoozeChoice }
+  | { type: 'roll'; id: string }
+  | { type: 'keep'; id: string }
+  | { type: 'make-today'; id: string }
+  | { type: 'ack-morning' }
+  | { type: 'toggle-mute' }
+  | { type: 'set-autostart'; on: boolean }
+  | { type: 'set-next-step'; id: string; text: string }
+  | { type: 'spawn-today'; id: string; text?: string }
+  | { type: 'check-in'; id: string; text: string }
+  | { type: 'snooze-prune'; choice: SnoozeChoice }
+
+export type Action = DataAction | { type: 'set-expanded'; expanded: boolean } | { type: 'quit' }
+
+export interface HostSnapshot {
+  state: PersistedState
+  expanded: boolean
+  debug: boolean
+  loadError?: string
+  trayOk: boolean
+  shakeNonce: number
+}
+
+export interface NagApi {
+  getSnapshot: () => Promise<HostSnapshot>
+  act: (action: Action) => Promise<HostSnapshot>
+  onSnapshot: (cb: (snapshot: HostSnapshot) => void) => () => void
+}
+
+export const IPC = {
+  get: 'nag:get',
+  act: 'nag:act',
+  state: 'nag:state',
+} as const
+
+export const HOTKEY = 'CommandOrControl+Shift+Space'
+export const HOTKEY_LABEL = 'Ctrl+Shift+Space'
