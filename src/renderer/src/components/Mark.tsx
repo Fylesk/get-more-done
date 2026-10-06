@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
-const INK = '#161411'
-const SIGNAL = '#ff3b1f'
+const INK = 'var(--color-ink)'
+const SIGNAL = 'var(--color-signal)'
 
 /** The Work Nag mark: a rounded tile with a blunt exclamation. Same shape as the app icon. */
 export function Mark({

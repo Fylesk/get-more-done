@@ -55,6 +55,10 @@ npm test
 npm run typecheck
 ```
 
+## Figma
+
+`design/figma-plugin` is a local Figma plugin that seeds an editable Work Nag kit. The kit has named `token/*` nodes for color, type, radius, and safe motion timings, plus `spec/*` notes for behavior. `npm run figma:pull` reads the current file through Figma's API, validates the tokens, regenerates the app CSS, and saves behavior notes for implementation. Arbitrary Figma prototypes never rewrite urgency or native Electron behavior. See [`design/README.md`](design/README.md) for setup and the exact boundary.
+
 Urgency, snooze escalation, rollover, and the morning rule live in `src/shared/urgency.ts`. That module does not import Electron. The tests are in `src/shared/urgency.test.ts`.
 
 The dev list is stored at Electron's `userData` path, `work-nag.json`. On Windows that is `%APPDATA%\work-nag\work-nag.json`. Set `WORK_NAG_DATA` to point at a different file.

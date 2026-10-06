@@ -1,25 +1,10 @@
+@import './design-tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 36 14% 8%;
-    --foreground: 38 43% 91%;
-    --primary: 8 100% 56%;
-    --primary-foreground: 36 14% 8%;
-    --secondary: 36 12% 14%;
-    --secondary-foreground: 38 43% 91%;
-    --muted: 36 10% 16%;
-    --muted-foreground: 36 16% 70%;
-    --accent: 8 100% 56%;
-    --accent-foreground: 36 14% 8%;
-    --border: 36 14% 28%;
-    --input: 36 14% 28%;
-    --ring: 8 100% 56%;
-    --radius: 8px;
-  }
-
   html,
   body,
   #root {
@@ -28,9 +13,9 @@
 
   body {
     margin: 0;
-    background: #161411;
-    color: #f3ecdf;
-    font-family: 'IBM Plex Sans', 'Segoe UI', Inter, sans-serif;
+    background: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-sans), 'Segoe UI', Inter, sans-serif;
     overflow: hidden;
     user-select: none;
   }
@@ -46,8 +31,8 @@
   }
 
   ::selection {
-    background: #ff3b1f;
-    color: #161411;
+    background: var(--color-signal);
+    color: var(--color-ink);
   }
 }
 
@@ -80,7 +65,7 @@
 }
 
 .shake {
-  animation: nag-shake 0.55s linear 5;
+  animation: nag-shake var(--motion-shake) linear var(--motion-shake-repeats);
 }
 
 @keyframes nag-count-tick {
@@ -157,7 +142,7 @@
 }
 
 .nag-done-banner {
-  animation: nag-done-banner 0.46s cubic-bezier(0.16, 0.84, 0.28, 1) forwards;
+  animation: nag-done-banner var(--motion-done-banner) cubic-bezier(0.16, 0.84, 0.28, 1) forwards;
 }
 
 @keyframes nag-done-leave {
@@ -178,5 +163,5 @@
 .nag-done-exit {
   overflow: hidden;
   max-height: 8rem;
-  animation: nag-done-leave 0.82s linear forwards;
+  animation: nag-done-leave var(--motion-done-exit) linear forwards;
 }

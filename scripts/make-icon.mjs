@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
+const tokens = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'design', 'tokens.json'), 'utf8'))
+
 function crc32(buf) {
   return zlib.crc32(buf) >>> 0
 }
@@ -43,8 +45,12 @@ function png(size, pixel) {
   ])
 }
 
-const ink = [22, 20, 17]
-const signal = [255, 59, 31]
+const rgb = (value) => {
+  const n = Number.parseInt(value.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+const ink = rgb(tokens.colors.ink)
+const signal = rgb(tokens.colors.signal)
 
 // Matches the in-app Mark: 24-unit grid, tile rx 6, bar 3.5 wide with round ends, dot r 2.
 function roundRect(px, py, x0, y0, x1, y1, r) {

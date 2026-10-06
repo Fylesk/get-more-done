@@ -36,6 +36,7 @@ import {
 import { dayKey } from '../shared/time'
 import { readState, writeState } from './store'
 import { installUpdateIfReady } from './self-update'
+import designTokens from '../../design/tokens.json'
 
 const WIDTH = 520
 const STRIP_H = 68
@@ -507,7 +508,7 @@ function createWindow(): void {
     fullscreenable: false,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#161411',
+    backgroundColor: designTokens.colors.ink,
     hasShadow: true,
     icon: icon.isEmpty() ? undefined : icon,
     webPreferences: {

@@ -5,15 +5,19 @@
   "main": "./out/main/index.js",
   "author": "Work Nag",
   "scripts": {
+    "predev": "npm run design:generate",
     "dev": "electron-vite dev",
     "dev:debug": "electron-vite dev -- --debug",
+    "prebuild": "npm run design:generate",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "dist:win": "npm run icon && electron-vite build && electron-builder --win nsis",
-    "dist:win-zip": "npm run icon && node scripts/write-build-id.mjs && electron-vite build && electron-builder --win zip --x64 -c.win.target=zip -c.win.signAndEditExecutable=false",
+    "dist:win": "npm run design:generate && npm run icon && electron-vite build && electron-builder --win nsis",
+    "dist:win-zip": "npm run design:generate && npm run icon && node scripts/write-build-id.mjs && electron-vite build && electron-builder --win zip --x64 -c.win.target=zip -c.win.signAndEditExecutable=false",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "icon": "node scripts/make-icon.mjs"
+    "icon": "node scripts/make-icon.mjs",
+    "design:generate": "node scripts/generate-design-tokens.mjs",
+    "figma:pull": "node scripts/pull-figma.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

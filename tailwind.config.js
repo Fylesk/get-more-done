@@ -1,4 +1,6 @@
 /** @type {import('tailwindcss').Config} */
+const tokens = require('./design/tokens.json')
+
 module.exports = {
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
   theme: {
@@ -25,18 +27,19 @@ module.exports = {
           DEFAULT: 'hsl(var(--accent))',
           foreground: 'hsl(var(--accent-foreground))',
         },
-        ink: '#161411',
-        paper: '#f3ecdf',
-        signal: '#ff3b1f',
+        ink: tokens.colors.ink,
+        paper: tokens.colors.paper,
+        signal: tokens.colors.signal,
+        surface: tokens.colors.surface,
       },
       fontFamily: {
-        sans: ['"IBM Plex Sans"', '"Segoe UI"', 'Inter', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', '"Cascadia Mono"', '"JetBrains Mono"', 'ui-monospace', 'monospace'],
+        sans: [`"${tokens.fonts.sans}"`, '"Segoe UI"', 'Inter', 'sans-serif'],
+        mono: [`"${tokens.fonts.mono}"`, '"Cascadia Mono"', '"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       borderRadius: {
-        lg: '10px',
-        md: '8px',
-        sm: '6px',
+        lg: `${tokens.radii.lg}px`,
+        md: `${tokens.radii.md}px`,
+        sm: `${tokens.radii.sm}px`,
       },
     },
   },

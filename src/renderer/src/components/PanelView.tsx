@@ -105,7 +105,8 @@ function SortableRow({
       className={cn(
         className,
         !disabled && 'cursor-grab touch-none',
-        isDragging && 'relative z-10 cursor-grabbing bg-[#25221d] shadow-[0_8px_24px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,59,31,0.55)]',
+        isDragging &&
+          'relative z-10 cursor-grabbing bg-surface shadow-[0_8px_24px_rgba(0,0,0,0.45),0_0_0_1px_var(--color-signal)]',
       )}
     >
       {children(isDragging)}
