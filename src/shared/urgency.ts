@@ -611,9 +611,15 @@ export function orderedOpen(items: Item[]): Item[] {
   return openItems(items).slice().sort(compareRank)
 }
 
+export function compareSection(a: Item, b: Item): number {
+  if (a.sectionRank !== b.sectionRank) return a.sectionRank - b.sectionRank
+  return compareRank(a, b)
+}
+
+/** Each kind keeps its own order, separate from All. */
 export function groupOpen(items: Item[]): Record<Kind, Item[]> {
-  const open = orderedOpen(items)
-  const by = (kind: Kind) => open.filter((item) => item.kind === kind)
+  const open = openItems(items)
+  const by = (kind: Kind) => open.filter((item) => item.kind === kind).sort(compareSection)
   return {
     today: by('today'),
     loose: by('loose'),
@@ -637,6 +643,7 @@ export interface CreateItemInput {
   ignoredCheckIns?: number
   lastCheckInAt?: string
   rank?: number
+  sectionRank?: number
 }
 
 export function createItem(input: CreateItemInput): Item {
@@ -653,6 +660,7 @@ export function createItem(input: CreateItemInput): Item {
     nudgesToday: 0,
     firedSlots: [],
     rank: input.rank ?? 0,
+    sectionRank: input.sectionRank ?? 0,
   }
   if (input.kind === 'today') {
     item.cutoff = input.cutoff ?? defaultTodayCutoff(input.now).toISOString()
@@ -777,8 +785,8 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
       return checkIn(state, action.id, action.text, now)
     case 'snooze-prune':
       return snoozePrune(state, action.choice, now, opts)
-    case 'move':
-      return moveItem(state, action.id, action.direction, action.scope)
+    case 'reorder':
+      return reorderItem(state, action.id, action.toIndex, action.scope)
     default:
       return state
   }
@@ -844,6 +852,7 @@ function makeToday(state: PersistedState, id: string, now: Date): PersistedState
         ? {
             ...entry,
             kind: 'today' as const,
+            sectionRank: sectionRankOnTop(state.items, 'today'),
             cutoff: defaultTodayCutoff(now).toISOString(),
             keptAt: undefined,
             dueAt: undefined,
@@ -873,6 +882,7 @@ function addItem(state: PersistedState, action: Extract<DataAction, { type: 'add
     targetDate: action.targetDate,
     nextStep: action.nextStep,
     rank: rankOnTop(state.items),
+    sectionRank: sectionRankOnTop(state.items, action.kind),
   })
   return { ...state, items: [...state.items, item] }
 }
@@ -882,23 +892,26 @@ function rankOnTop(items: Item[]): number {
   return top ? top.rank - 1 : 0
 }
 
-function moveItem(state: PersistedState, id: string, direction: 'up' | 'down', scope?: Kind): PersistedState {
-  const open = orderedOpen(state.items)
-  const rankOf = new Map(open.map((item, index) => [item.id, index]))
-  const indexed = state.items.map((item) => (rankOf.has(item.id) ? { ...item, rank: rankOf.get(item.id)! } : item))
-  const pool = orderedOpen(indexed).filter((item) => !scope || item.kind === scope)
-  const index = pool.findIndex((item) => item.id === id)
-  const neighbor = direction === 'up' ? index - 1 : index + 1
-  if (index < 0 || neighbor < 0 || neighbor >= pool.length) return state
-  const current = pool[index]
-  const other = pool[neighbor]
+function sectionRankOnTop(items: Item[], kind: Kind): number {
+  const top = groupOpen(items)[kind][0]
+  return top ? top.sectionRank - 1 : 0
+}
+
+/** Moves one open item to `toIndex` in All, or inside one kind's tab, and renumbers that list. */
+function reorderItem(state: PersistedState, id: string, toIndex: number, scope?: Kind): PersistedState {
+  const pool = scope ? groupOpen(state.items)[scope] : orderedOpen(state.items)
+  const from = pool.findIndex((item) => item.id === id)
+  if (from < 0 || !Number.isFinite(toIndex)) return state
+  const to = Math.max(0, Math.min(pool.length - 1, Math.round(toIndex)))
+  if (from === to) return state
+  const ids = pool.map((item) => item.id)
+  ids.splice(from, 1)
+  ids.splice(to, 0, id)
+  const position = new Map(ids.map((entry, index) => [entry, index]))
+  const field = scope ? 'sectionRank' : 'rank'
   return {
     ...state,
-    items: indexed.map((item) => {
-      if (item.id === current.id) return { ...item, rank: other.rank }
-      if (item.id === other.id) return { ...item, rank: current.rank }
-      return item
-    }),
+    items: state.items.map((item) => (position.has(item.id) ? { ...item, [field]: position.get(item.id)! } : item)),
   }
 }
 
@@ -953,7 +966,13 @@ function spawnToday(state: PersistedState, id: string, text: string | undefined,
   if (!objective) return state
   const step = (text ?? objective.nextStep ?? '').trim()
   if (!step) return state
-  const today = createItem({ kind: 'today', text: step, now, rank: rankOnTop(state.items) })
+  const today = createItem({
+    kind: 'today',
+    text: step,
+    now,
+    rank: rankOnTop(state.items),
+    sectionRank: sectionRankOnTop(state.items, 'today'),
+  })
   today.sourceObjectiveId = objective.id
   const items = state.items.map((item) =>
     item.id === id ? { ...item, nextStep: step.slice(0, TEXT_LIMIT), lastCheckInAt: now.toISOString(), ignoredCheckIns: 0 } : item,
@@ -986,14 +1005,28 @@ function snoozePrune(state: PersistedState, choice: SnoozeChoice, now: Date, opt
 }
 
 function assignRanks(items: Item[]): Item[] {
-  if (items.every((item) => Number.isFinite(item.rank))) return items
   let next = items.reduce((max, item) => (Number.isFinite(item.rank) ? Math.max(max, item.rank) : max), -1) + 1
-  return items.map((item) => {
+  const ranked = items.map((item) => {
     if (Number.isFinite(item.rank)) return item
-    const ranked = { ...item, rank: next }
+    const withRank = { ...item, rank: next }
     next += 1
-    return ranked
+    return withRank
   })
+  if (ranked.every((item) => Number.isFinite(item.sectionRank))) return ranked
+  // Older lists had one order. Each kind starts from that order, then keeps its own.
+  const byKind = new Map<Kind, number>()
+  for (const item of ranked) {
+    if (!Number.isFinite(item.sectionRank)) continue
+    byKind.set(item.kind, Math.max(byKind.get(item.kind) ?? -1, item.sectionRank))
+  }
+  const seeded = new Map<string, number>()
+  for (const item of ranked.slice().sort(compareRank)) {
+    if (Number.isFinite(item.sectionRank)) continue
+    const at = (byKind.get(item.kind) ?? -1) + 1
+    seeded.set(item.id, at)
+    byKind.set(item.kind, at)
+  }
+  return ranked.map((item) => (seeded.has(item.id) ? { ...item, sectionRank: seeded.get(item.id)! } : item))
 }
 
 export function normalizeItem(raw: unknown): Item | null {
@@ -1029,6 +1062,8 @@ export function normalizeItem(raw: unknown): Item | null {
     keptAt: value.keptAt,
     sourceObjectiveId: value.sourceObjectiveId,
     rank: typeof value.rank === 'number' && Number.isFinite(value.rank) ? value.rank : Number.NaN,
+    sectionRank:
+      typeof value.sectionRank === 'number' && Number.isFinite(value.sectionRank) ? value.sectionRank : Number.NaN,
   }
 }
 
@@ -1123,6 +1158,10 @@ export function sampleState(now: Date): PersistedState {
   return {
     ...emptyState(),
     lastMorningAckDate: dayKey(now),
-    items: [estimate, venue, payroll, batteries, landlord, objective].map((item, rank) => ({ ...item, rank })),
+    items: [estimate, venue, payroll, batteries, landlord, objective].map((item, rank) => ({
+      ...item,
+      rank,
+      sectionRank: rank,
+    })),
   }
 }

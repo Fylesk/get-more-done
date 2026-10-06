@@ -7,10 +7,13 @@ import {
   createItem,
   emptyState,
   evaluate,
+  groupOpen,
   isMorningPending,
   itemStatus,
+  normalizeState,
   nudgeMessage,
   openFromToast,
+  orderedOpen,
   recordNudge,
   repeatGapMs,
   resolveSnooze,
@@ -510,22 +513,58 @@ describe('order', () => {
     expect(evaluate(added, now).strip.line).toBe('Just added')
   })
 
-  it('moves the top task down and the strip follows', () => {
+  it('drags the top task down and the strip follows', () => {
     const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0 })
     const b = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Beta', rank: 1 })
-    const moved = applyAction(state([a, b]), { type: 'move', id: 'a', direction: 'down' }, now)
+    const c = todayItem(now, at(2026, 10, 7, 18), { id: 'c', text: 'Gamma', rank: 2 })
+    const moved = applyAction(state([a, b, c]), { type: 'reorder', id: 'a', toIndex: 2 }, now)
+    expect(orderedOpen(moved.items).map((item) => item.id)).toEqual(['b', 'c', 'a'])
     expect(evaluate(moved, now).strip.focusId).toBe('b')
-    expect(evaluate(moved, now).strip.line).toBe('Beta')
-    const back = applyAction(moved, { type: 'move', id: 'a', direction: 'up' }, now)
+    const back = applyAction(moved, { type: 'reorder', id: 'a', toIndex: 0 }, now)
+    expect(orderedOpen(back.items).map((item) => item.id)).toEqual(['a', 'b', 'c'])
     expect(evaluate(back, now).strip.focusId).toBe('a')
   })
 
-  it('does not move the first task further up', () => {
+  it('clamps a drop past either end', () => {
     const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0 })
     const b = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Beta', rank: 1 })
-    const moved = applyAction(state([a, b]), { type: 'move', id: 'a', direction: 'up' }, now)
-    expect(moved.items.map((item) => item.id)).toEqual(['a', 'b'])
+    const same = applyAction(state([a, b]), { type: 'reorder', id: 'a', toIndex: -4 }, now)
+    expect(orderedOpen(same.items).map((item) => item.id)).toEqual(['a', 'b'])
+    const last = applyAction(state([a, b]), { type: 'reorder', id: 'a', toIndex: 99 }, now)
+    expect(orderedOpen(last.items).map((item) => item.id)).toEqual(['b', 'a'])
+  })
+
+  it('keeps a kind tab in its own order, apart from All', () => {
+    const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0, sectionRank: 0 })
+    const b = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Beta', rank: 2, sectionRank: 1 })
+    const loose = createItem({ kind: 'loose', text: 'Loose one', now, id: 'l', rank: 1, sectionRank: 0 })
+    const moved = applyAction(state([a, b, loose]), { type: 'reorder', id: 'b', toIndex: 0, scope: 'today' }, now)
+    expect(groupOpen(moved.items).today.map((item) => item.id)).toEqual(['b', 'a'])
+    expect(orderedOpen(moved.items).map((item) => item.id)).toEqual(['a', 'l', 'b'])
     expect(evaluate(moved, now).strip.focusId).toBe('a')
+    const all = applyAction(moved, { type: 'reorder', id: 'l', toIndex: 0 }, now)
+    expect(orderedOpen(all.items).map((item) => item.id)).toEqual(['l', 'a', 'b'])
+    expect(groupOpen(all.items).today.map((item) => item.id)).toEqual(['b', 'a'])
+  })
+
+  it('puts a new task on top of its own kind tab too', () => {
+    const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0, sectionRank: 0 })
+    const added = applyAction(state([a]), { type: 'add', kind: 'today', text: 'Fresh' }, now)
+    expect(groupOpen(added.items).today[0].text).toBe('Fresh')
+  })
+
+  it('seeds each kind order from the old single order', () => {
+    const raw = {
+      version: 1,
+      items: [
+        { id: 'x', kind: 'today', text: 'Second today', createdAt: now.toISOString(), rank: 2 },
+        { id: 'y', kind: 'loose', text: 'Loose', createdAt: now.toISOString(), rank: 1 },
+        { id: 'z', kind: 'today', text: 'First today', createdAt: now.toISOString(), rank: 0 },
+      ],
+    }
+    const loaded = normalizeState(raw)
+    expect(groupOpen(loaded.items).today.map((item) => item.id)).toEqual(['z', 'x'])
+    expect(loaded.items.every((item) => Number.isFinite(item.sectionRank))).toBe(true)
   })
 
   it('keeps a fuse from taking the strip when it is not first', () => {

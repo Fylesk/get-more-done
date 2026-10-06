@@ -15,13 +15,13 @@ Urgency comes from the kind and the clock. There is no priority field.
 
 ## What you see
 
-A thin always-on-top strip shows the Today count and the first open task in your order. A short fuse on top says so in a sentence, and a flame means some short fuse is due inside a day. **Done** on the strip finishes that task. **+** adds a Today line at the top (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. In the list, the up and down chevrons (or Shift+↑ and Shift+↓) move a task. The first one is tagged "On strip". The window remembers which monitor it was on and where you put it.
+A thin always-on-top strip shows the Today count and the first open task in your order. A short fuse on top says so in a sentence, and a flame means some short fuse is due inside a day. **Done** on the strip finishes that task. **+** adds a Today line at the top (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. Drag a row to move it. Shift+↑ and Shift+↓ move the selected row from the keyboard. The first task in All is tagged "On strip". The window remembers which monitor it was on and where you put it.
 
 The strip and the panel both have minimize and close (to the tray). The panel also has a chevron to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
 
 Each kind has one icon everywhere: a sun for Today, a flame for Short fuse, an inbox for Loose, and a target for Objective. The circle on a row marks it done. The mark is a rounded signal-red tile with an exclamation point, and the app icon is the same shape. Corners are rounded throughout to match Windows 11 windows. Icons are [Lucide](https://lucide.dev).
 
-The panel's tabs filter the list: All, Today, Fuse, Loose, Goals, and Done. Each tab shows its count. Done lists the last 7 days, and each entry has Undo.
+The four kinds have the same names and the same order in the tabs and in the add form: Today, Short fuse, Loose, Objective. The tabs are All, those four, and Done, and each tab shows its count. All has its own order, and that order decides the strip. Each kind tab keeps a separate order, so sorting Today does not change All, and sorting All does not change Today. A new task lands at the top of both. Done lists the last 7 days, and each entry has Undo.
 
 Under the title, a one-line ledger keeps today's facts: finished, rolled, parked, loose cuts, and steps dropped onto Today. Rolled and parked show in red. They are costs. Snoozing, keeping, and adding a line do not count as progress. Finishing the last Today item sets the strip to "Nothing on Today." A short line under the header confirms a cleared day, a nudge answered with Done, a loose pile back under 7, or an objective's next piece landing on Today. Marking done strikes the row. Snoozing fades it. The third nudge still shakes; Done stops the shake.
 
@@ -86,10 +86,10 @@ The first launch also puts a "Work Nag" shortcut on the desktop and in the Start
 ## Keys
 
 - `Ctrl+Shift+Space` opens or closes the panel from anywhere.
-- `1`–`4` pick Today, Loose, Short fuse, Objective. In a text field, use `Ctrl+1` through `Ctrl+4`.
+- `1`–`4` pick Today, Short fuse, Loose, Objective. In a text field, use `Ctrl+1` through `Ctrl+4`.
 - `Enter` adds the line.
 - `[` and `]` move between the tabs.
-- `j` / `k` move through the list. `x` marks done. `s` snoozes, then `1`–`4` pick the time. `r` rolls, once the cutoff has passed. `m` toggles meeting mute. `Esc` returns to the strip.
+- `j` / `k` move through the list. `Shift+↑` / `Shift+↓` move the selected task in the current tab's order. `x` marks done. `s` snoozes, then `1`–`4` pick the time. `r` rolls, once the cutoff has passed. `m` toggles meeting mute. `Esc` returns to the strip.
 - During a nudge there is no dismiss. `d` is done, `r` rolls when that is allowed, and `1`–`4` are the snooze times.
 
 ## What still needs a Windows machine

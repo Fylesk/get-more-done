@@ -1,6 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type Modifier,
+} from '@dnd-kit/core'
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import type { Action, HostSnapshot, Item, Kind, NudgePresentation, PersistedState, SnoozeChoice } from '@shared/types'
-import { HOTKEY_LABEL } from '@shared/types'
+import { HOTKEY_LABEL, KIND_LABEL, KINDS } from '@shared/types'
 import {
   canCollapse,
   canRoll,
@@ -22,9 +34,8 @@ import {
   CalendarClock,
   Check,
   CheckCheck,
-  ChevronDown,
-  ChevronUp,
   Clock,
+  GripVertical,
   List,
   Pin,
   Trash2,
@@ -41,7 +52,7 @@ import { NudgeView } from '@/components/NudgeView'
 import { WindowControls } from '@/components/WindowControls'
 import { cn } from '@/lib/utils'
 
-const KIND_BY_KEY: Kind[] = ['today', 'loose', 'short-fuse', 'objective']
+const KIND_BY_KEY: Kind[] = KINDS
 const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
   '1': '10m',
   '2': '1h',
@@ -49,18 +60,49 @@ const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
   '4': 'tomorrow-morning',
 }
 
-const ORDER: Kind[] = ['today', 'short-fuse', 'loose', 'objective']
-
 type View = 'all' | Kind | 'done'
 
 const TABS: { id: View; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'today', label: 'Today' },
-  { id: 'short-fuse', label: 'Fuse' },
-  { id: 'loose', label: 'Loose' },
-  { id: 'objective', label: 'Goals' },
+  ...KINDS.map((kind) => ({ id: kind, label: KIND_LABEL[kind] })),
   { id: 'done', label: 'Done' },
 ]
+
+const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 })
+
+function SortableRow({
+  id,
+  disabled,
+  className,
+  children,
+}: {
+  id: string
+  disabled?: boolean
+  className?: string
+  children: (dragging: boolean) => ReactNode
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled })
+  const style: CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+  }
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      aria-roledescription="Draggable task"
+      className={cn(
+        className,
+        !disabled && 'cursor-grab touch-none',
+        isDragging && 'relative z-10 cursor-grabbing bg-[#25221d] shadow-[0_8px_24px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,59,31,0.55)]',
+      )}
+    >
+      {children(isDragging)}
+    </li>
+  )
+}
 
 function TabIcon({ view, className }: { view: View; className?: string }) {
   const props = { size: 14, strokeWidth: 2.25, className, 'aria-hidden': true }
@@ -164,8 +206,16 @@ export function PanelView({
   const ordered = orderedOpen(state.items)
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
-  const visibleKinds = view === 'all' ? ORDER : view === 'done' ? [] : [view]
-  const flat = view === 'all' ? ordered : view === 'done' ? [] : groups[view]
+  const [dropOrder, setDropOrder] = useState<{ view: View; ids: string[] } | null>(null)
+  const base = view === 'all' ? ordered : view === 'done' ? [] : groups[view]
+  const flat =
+    dropOrder && dropOrder.view === view
+      ? base.slice().sort((a, b) => dropOrder.ids.indexOf(a.id) - dropOrder.ids.indexOf(b.id))
+      : base
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
   const [selectedId, setSelectedId] = useState<string | null>(flat[0]?.id ?? null)
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
@@ -176,7 +226,7 @@ export function PanelView({
   const [intakeId, setIntakeId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const pile = loosePile(state.items)
-  const openCount = ORDER.reduce((sum, section) => sum + groups[section].length, 0)
+  const openCount = KINDS.reduce((sum, section) => sum + groups[section].length, 0)
   const collapsible = canCollapse(state, now)
 
   const ledger = ledgerParts(state, now)
@@ -215,6 +265,29 @@ export function PanelView({
     window.setTimeout(() => setIntakeId((current) => (current === id ? null : current)), 400)
     onAct(text === undefined ? { type: 'spawn-today', id } : { type: 'spawn-today', id, text })
   }
+
+  function reorder(id: string, toIndex: number) {
+    if (view === 'done') return
+    onAct({ type: 'reorder', id, toIndex, scope: view === 'all' ? undefined : view })
+  }
+
+  function onDragEnd(event: DragEndEvent) {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const ids = flat.map((item) => item.id)
+    const from = ids.indexOf(String(active.id))
+    const to = ids.indexOf(String(over.id))
+    if (from < 0 || to < 0) return
+    const next = ids.slice()
+    next.splice(from, 1)
+    next.splice(to, 0, String(active.id))
+    setDropOrder({ view, ids: next })
+    reorder(String(active.id), to)
+  }
+
+  useEffect(() => {
+    setDropOrder(null)
+  }, [state.items])
 
   const counts: Record<View, number> = {
     all: openCount,
@@ -285,13 +358,8 @@ export function PanelView({
         (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'K' || event.key === 'J')
       ) {
         event.preventDefault()
-        const direction = event.key === 'ArrowUp' || event.key === 'K' ? 'up' : 'down'
-        onAct({
-          type: 'move',
-          id: selectedId,
-          direction,
-          scope: view === 'all' ? undefined : view,
-        })
+        const index = flat.findIndex((item) => item.id === selectedId)
+        if (index >= 0) reorder(selectedId, index + (event.key === 'ArrowUp' || event.key === 'K' ? -1 : 1))
       } else if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'k' || event.key === 'ArrowUp') {
         event.preventDefault()
         const index = Math.max(0, flat.findIndex((item) => item.id === selectedId))
@@ -316,17 +384,18 @@ export function PanelView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [answerDone, collapsible, flat, nudge, now, onAct, queueExit, selectedId, snoozeFor, view])
+  }, [answerDone, collapsible, flat, nudge, now, onAct, queueExit, reorder, selectedId, snoozeFor, view])
 
-  function renderItem(item: Item, index: number, total: number) {
+  function renderItem(item: Item, index: number) {
     const selected = item.id === selectedId
     const exit = exiting[item.id]
     const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
-    const scope = view === 'all' ? undefined : item.kind
     const onStrip = view === 'all' && index === 0
     return (
-      <li
+      <SortableRow
         key={item.id}
+        id={item.id}
+        disabled={!!exit}
         className={cn(
           'group rounded-lg transition-colors',
           selected ? 'bg-paper/[0.07]' : 'hover:bg-paper/[0.04]',
@@ -335,44 +404,18 @@ export function PanelView({
           exit === 'keep' && 'nag-keep-exit',
         )}
       >
+        {(dragging) => (
+        <>
         <div className="flex items-center gap-2 py-2 pl-1 pr-1.5" onClick={() => setSelectedId(item.id)}>
-          <div
+          <GripVertical
+            size={15}
+            strokeWidth={2.25}
+            aria-hidden
             className={cn(
-              'flex flex-col transition-opacity',
-              selected ? 'opacity-100' : 'opacity-30 group-hover:opacity-100',
+              'shrink-0 text-paper/40 transition-opacity',
+              dragging ? 'text-signal opacity-100' : selected ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
             )}
-          >
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="h-5 w-5 text-paper/60"
-              disabled={index === 0}
-              title="Move up (Shift+↑)"
-              aria-label="Move up"
-              onClick={(event) => {
-                event.stopPropagation()
-                onAct({ type: 'move', id: item.id, direction: 'up', scope })
-              }}
-            >
-              <ChevronUp size={14} strokeWidth={2.5} />
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="h-5 w-5 text-paper/60"
-              disabled={index >= total - 1}
-              title="Move down (Shift+↓)"
-              aria-label="Move down"
-              onClick={(event) => {
-                event.stopPropagation()
-                onAct({ type: 'move', id: item.id, direction: 'down', scope })
-              }}
-            >
-              <ChevronDown size={14} strokeWidth={2.5} />
-            </Button>
-          </div>
+          />
 
           <button
             type="button"
@@ -494,7 +537,9 @@ export function PanelView({
             </Button>
           </div>
         )}
-      </li>
+        </>
+        )}
+      </SortableRow>
     )
   }
 
@@ -626,18 +671,12 @@ export function PanelView({
                   ? 'Nothing that can hurt you today. Add a line before it slips.'
                   : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
               </EmptyNote>
-            ) : view === 'all' ? (
-              <ul>{flat.map((item, index) => renderItem(item, index, flat.length))}</ul>
             ) : (
-              visibleKinds.map((section) => {
-                const items = groups[section]
-                if (items.length === 0) return null
-                return (
-                  <section key={section} className="mb-3">
-                    <ul>{items.map((item, index) => renderItem(item, index, items.length))}</ul>
-                  </section>
-                )
-              })
+              <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
+                <SortableContext items={flat.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+                  <ul className="flex flex-col gap-0.5">{flat.map((item, index) => renderItem(item, index))}</ul>
+                </SortableContext>
+              </DndContext>
             )}
           </div>
           <Composer
@@ -656,7 +695,7 @@ export function PanelView({
             ? 'd done · r roll · 1–4 snooze'
             : morning
               ? "Look once, then I've seen it"
-              : `${HOTKEY_LABEL} · [ ] tabs · x done · shift+↑↓ sort · s snooze`}
+              : `${HOTKEY_LABEL} · drag to sort · [ ] tabs · x done · s snooze`}
         </span>
         <span className="flex shrink-0 items-center gap-2">
           {debug && <span className="text-signal">DEBUG</span>}

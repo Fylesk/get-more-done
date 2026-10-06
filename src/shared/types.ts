@@ -1,5 +1,15 @@
 export type Kind = 'today' | 'loose' | 'short-fuse' | 'objective'
 
+/** One order and one name per kind, used by tabs, the composer, and every label. */
+export const KINDS: Kind[] = ['today', 'short-fuse', 'loose', 'objective']
+
+export const KIND_LABEL: Record<Kind, string> = {
+  today: 'Today',
+  'short-fuse': 'Short fuse',
+  loose: 'Loose',
+  objective: 'Objective',
+}
+
 export type SnoozeChoice = '10m' | '1h' | 'after-lunch' | 'tomorrow-morning'
 
 export type NudgeReason =
@@ -39,8 +49,10 @@ export interface Item {
   firedSlots: string[]
   keptAt?: string
   sourceObjectiveId?: string
-  /** Lower comes first. The lowest open rank is the strip. */
+  /** Order in All. Lower comes first. The lowest open rank is the strip. */
   rank: number
+  /** Order inside this item's own kind tab, separate from All. */
+  sectionRank: number
 }
 
 export interface WindowSpot {
@@ -171,7 +183,8 @@ export type DataAction =
   | { type: 'spawn-today'; id: string; text?: string }
   | { type: 'check-in'; id: string; text: string }
   | { type: 'snooze-prune'; choice: SnoozeChoice }
-  | { type: 'move'; id: string; direction: 'up' | 'down'; scope?: Kind }
+  /** Without a scope this reorders All (and the strip). With one, only that kind's tab. */
+  | { type: 'reorder'; id: string; toIndex: number; scope?: Kind }
 
 export type Action =
   | DataAction

@@ -1,5 +1,5 @@
 import { useMemo, useState, type RefObject } from 'react'
-import type { Kind } from '@shared/types'
+import { KIND_LABEL, KINDS, type Kind } from '@shared/types'
 import { addDays, dateInputValue, defaultTodayCutoff, endOfWorkday, fromDateAndTime, timeInputValue } from '@shared/time'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -9,12 +9,7 @@ import { cn } from '@/lib/utils'
 
 const FIELD = 'rounded-md border border-paper/20 bg-paper/[0.04] px-2 py-1 text-paper outline-none focus:border-signal'
 
-const KINDS: { id: Kind; label: string }[] = [
-  { id: 'today', label: 'Today' },
-  { id: 'loose', label: 'Loose' },
-  { id: 'short-fuse', label: 'Short fuse' },
-  { id: 'objective', label: 'Objective' },
-]
+const OPTIONS = KINDS.map((id) => ({ id, label: KIND_LABEL[id] }))
 
 export function Composer({
   now,
@@ -46,7 +41,7 @@ export function Composer({
   const [nextStep, setNextStep] = useState('')
   const [error, setError] = useState('')
 
-  const kindIndex = useMemo(() => KINDS.findIndex((item) => item.id === kind), [kind])
+  const kindIndex = useMemo(() => OPTIONS.findIndex((item) => item.id === kind), [kind])
 
   function submit() {
     const line = text.trim()
@@ -106,7 +101,7 @@ export function Composer({
         maxLength={180}
       />
       <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Kind">
-        {KINDS.map((item, index) => (
+        {OPTIONS.map((item, index) => (
           <Button
             key={item.id}
             type="button"
@@ -167,7 +162,7 @@ export function Composer({
       {error && <p className="text-sm text-signal">{error}</p>}
       <Button type="submit" className="gap-1.5">
         <Plus size={16} strokeWidth={2.5} />
-        Add {KINDS[kindIndex]?.label.toLowerCase()}
+        Add {OPTIONS[kindIndex]?.label.toLowerCase()}
       </Button>
     </form>
   )
