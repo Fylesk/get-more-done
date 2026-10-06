@@ -125,33 +125,23 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
   const inside = fuses
     .filter((item) => shortFuseTiming(item, now) === 'inside-24h')
     .sort((a, b) => urgencyScore(b, now) - urgencyScore(a, now))
-  const hot = hottestItem(state.items, now)
   const hotFuse = overdue.length > 0 || inside.length > 0
 
+  const top = orderedOpen(state.items)[0]
   let line = 'Nothing that can hurt you today.'
   let focusId: string | undefined
-  if (overdue[0]) {
-    line = `${overdue[0].text} is overdue.`
-    focusId = overdue[0].id
-  } else if (inside[0]) {
-    line =
-      inside.length > 1
-        ? `${inside.length} due inside a day. ${inside[0].text}.`
-        : `${inside[0].text} is due inside a day.`
-    focusId = inside[0].id
-  } else if (hot) {
-    line =
-      hot.kind === 'today' && hot.rolledDays > 0
-        ? `${hot.text} · rolled ${hot.rolledDays} ${hot.rolledDays === 1 ? 'day' : 'days'}`
-        : hot.text
-    focusId = hot.id
+  if (top) {
+    focusId = top.id
+    const timing = shortFuseTiming(top, now)
+    if (timing === 'overdue') line = `${top.text} is overdue.`
+    else if (timing === 'inside-24h') line = `${top.text} is due inside a day.`
+    else if (top.kind === 'today' && top.rolledDays > 0) {
+      line = `${top.text} · rolled ${top.rolledDays} ${top.rolledDays === 1 ? 'day' : 'days'}`
+    } else line = top.text
   }
 
   const finishedToday = state.dayLedger?.day === dayKey(now) ? state.dayLedger.finished : 0
-  if (!alert && !hotFuse && todayCount === 0 && finishedToday > 0) {
-    line = 'Nothing on Today.'
-    focusId = undefined
-  }
+  if (!top && !alert && finishedToday > 0) line = 'Nothing on Today.'
 
   return {
     todayCount,
@@ -609,14 +599,26 @@ export function recentlyDone(items: Item[], now: Date, days = 7): Item[] {
     .sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''))
 }
 
+export function compareRank(a: Item, b: Item): number {
+  if (a.rank !== b.rank) return a.rank - b.rank
+  const created = a.createdAt.localeCompare(b.createdAt)
+  if (created !== 0) return created
+  return a.id.localeCompare(b.id)
+}
+
+/** Open tasks in the order the user set. The first one is the strip. */
+export function orderedOpen(items: Item[]): Item[] {
+  return openItems(items).slice().sort(compareRank)
+}
+
 export function groupOpen(items: Item[]): Record<Kind, Item[]> {
-  const open = openItems(items)
+  const open = orderedOpen(items)
   const by = (kind: Kind) => open.filter((item) => item.kind === kind)
   return {
-    today: by('today').sort((a, b) => (a.cutoff ?? '').localeCompare(b.cutoff ?? '')),
-    loose: by('loose').sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    'short-fuse': by('short-fuse').sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? '')),
-    objective: by('objective').sort((a, b) => (a.targetDate ?? '').localeCompare(b.targetDate ?? '')),
+    today: by('today'),
+    loose: by('loose'),
+    'short-fuse': by('short-fuse'),
+    objective: by('objective'),
   }
 }
 
@@ -634,6 +636,7 @@ export interface CreateItemInput {
   rolledDays?: number
   ignoredCheckIns?: number
   lastCheckInAt?: string
+  rank?: number
 }
 
 export function createItem(input: CreateItemInput): Item {
@@ -649,6 +652,7 @@ export function createItem(input: CreateItemInput): Item {
     snoozesToday: 0,
     nudgesToday: 0,
     firedSlots: [],
+    rank: input.rank ?? 0,
   }
   if (input.kind === 'today') {
     item.cutoff = input.cutoff ?? defaultTodayCutoff(input.now).toISOString()
@@ -773,6 +777,8 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
       return checkIn(state, action.id, action.text, now)
     case 'snooze-prune':
       return snoozePrune(state, action.choice, now, opts)
+    case 'move':
+      return moveItem(state, action.id, action.direction, action.scope)
     default:
       return state
   }
@@ -866,8 +872,34 @@ function addItem(state: PersistedState, action: Extract<DataAction, { type: 'add
     consequence: action.consequence,
     targetDate: action.targetDate,
     nextStep: action.nextStep,
+    rank: rankOnTop(state.items),
   })
   return { ...state, items: [...state.items, item] }
+}
+
+function rankOnTop(items: Item[]): number {
+  const top = orderedOpen(items)[0]
+  return top ? top.rank - 1 : 0
+}
+
+function moveItem(state: PersistedState, id: string, direction: 'up' | 'down', scope?: Kind): PersistedState {
+  const open = orderedOpen(state.items)
+  const rankOf = new Map(open.map((item, index) => [item.id, index]))
+  const indexed = state.items.map((item) => (rankOf.has(item.id) ? { ...item, rank: rankOf.get(item.id)! } : item))
+  const pool = orderedOpen(indexed).filter((item) => !scope || item.kind === scope)
+  const index = pool.findIndex((item) => item.id === id)
+  const neighbor = direction === 'up' ? index - 1 : index + 1
+  if (index < 0 || neighbor < 0 || neighbor >= pool.length) return state
+  const current = pool[index]
+  const other = pool[neighbor]
+  return {
+    ...state,
+    items: indexed.map((item) => {
+      if (item.id === current.id) return { ...item, rank: other.rank }
+      if (item.id === other.id) return { ...item, rank: current.rank }
+      return item
+    }),
+  }
 }
 
 function snoozeItem(state: PersistedState, id: string, choice: SnoozeChoice, now: Date, opts: RuleOptions): PersistedState {
@@ -921,7 +953,7 @@ function spawnToday(state: PersistedState, id: string, text: string | undefined,
   if (!objective) return state
   const step = (text ?? objective.nextStep ?? '').trim()
   if (!step) return state
-  const today = createItem({ kind: 'today', text: step, now })
+  const today = createItem({ kind: 'today', text: step, now, rank: rankOnTop(state.items) })
   today.sourceObjectiveId = objective.id
   const items = state.items.map((item) =>
     item.id === id ? { ...item, nextStep: step.slice(0, TEXT_LIMIT), lastCheckInAt: now.toISOString(), ignoredCheckIns: 0 } : item,
@@ -951,6 +983,17 @@ function snoozePrune(state: PersistedState, choice: SnoozeChoice, now: Date, opt
     pruneSnoozeDay: today,
     pendingNudge: state.pendingNudge?.reason === 'loose-prune' ? undefined : state.pendingNudge,
   }
+}
+
+function assignRanks(items: Item[]): Item[] {
+  if (items.every((item) => Number.isFinite(item.rank))) return items
+  let next = items.reduce((max, item) => (Number.isFinite(item.rank) ? Math.max(max, item.rank) : max), -1) + 1
+  return items.map((item) => {
+    if (Number.isFinite(item.rank)) return item
+    const ranked = { ...item, rank: next }
+    next += 1
+    return ranked
+  })
 }
 
 export function normalizeItem(raw: unknown): Item | null {
@@ -985,6 +1028,7 @@ export function normalizeItem(raw: unknown): Item | null {
     firedSlots: Array.isArray(value.firedSlots) ? value.firedSlots.filter((slot) => typeof slot === 'string') : [],
     keptAt: value.keptAt,
     sourceObjectiveId: value.sourceObjectiveId,
+    rank: typeof value.rank === 'number' && Number.isFinite(value.rank) ? value.rank : Number.NaN,
   }
 }
 
@@ -993,7 +1037,7 @@ export function normalizeState(raw: unknown): PersistedState {
   const value = raw as Partial<PersistedState>
   return {
     version: 1,
-    items: Array.isArray(value.items) ? value.items.map(normalizeItem).filter((item): item is Item => item !== null) : [],
+    items: assignRanks(Array.isArray(value.items) ? value.items.map(normalizeItem).filter((item): item is Item => item !== null) : []),
     meetingMute: !!value.meetingMute,
     autostart: value.autostart !== false,
     lastMorningAckDate: typeof value.lastMorningAckDate === 'string' ? value.lastMorningAckDate : undefined,
@@ -1079,6 +1123,6 @@ export function sampleState(now: Date): PersistedState {
   return {
     ...emptyState(),
     lastMorningAckDate: dayKey(now),
-    items: [estimate, venue, payroll, batteries, landlord, objective],
+    items: [estimate, venue, payroll, batteries, landlord, objective].map((item, rank) => ({ ...item, rank })),
   }
 }

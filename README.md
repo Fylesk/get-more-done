@@ -15,7 +15,7 @@ Urgency comes from the kind and the clock. There is no priority field.
 
 ## What you see
 
-A thin always-on-top strip shows the Today count and the single hottest item. If a short-fuse item is due within 24 hours, the strip says so in a sentence. **Done** on the strip finishes that item. **+** adds a Today line without opening the list (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. The window remembers which monitor it was on and where you put it.
+A thin always-on-top strip shows the Today count and the first open task in your order. A short fuse on top says so in a sentence. **Done** on the strip finishes that task. **+** adds a Today line at the top (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. In the list, **↑** and **↓** (or Shift+↑ and Shift+↓) move a task. The first one is what the strip shows. The window remembers which monitor it was on and where you put it.
 
 The strip and the panel both have `–` (minimize) and `×` (close to the tray). The panel also has `▴` to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
 

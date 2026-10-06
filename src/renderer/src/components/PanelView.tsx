@@ -8,6 +8,7 @@ import {
   itemStatus,
   ledgerFor,
   loosePile,
+  orderedOpen,
   parkedToday,
   recentlyDone,
   ruleOptionsFromDebug,
@@ -94,10 +95,11 @@ export function PanelView({
   const { state, debug, trayOk } = host
   const rules = ruleOptionsFromDebug(debug)
   const groups = groupOpen(state.items)
+  const ordered = orderedOpen(state.items)
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
   const visibleKinds = view === 'all' ? ORDER : view === 'done' ? [] : [view]
-  const flat = visibleKinds.flatMap((section) => groups[section])
+  const flat = view === 'all' ? ordered : view === 'done' ? [] : groups[view]
   const [selectedId, setSelectedId] = useState<string | null>(flat[0]?.id ?? null)
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
@@ -210,6 +212,20 @@ export function PanelView({
         inputRef.current?.focus()
       } else if (event.key === 'n') {
         inputRef.current?.focus()
+      } else if (
+        selectedId &&
+        view !== 'done' &&
+        event.shiftKey &&
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'K' || event.key === 'J')
+      ) {
+        event.preventDefault()
+        const direction = event.key === 'ArrowUp' || event.key === 'K' ? 'up' : 'down'
+        onAct({
+          type: 'move',
+          id: selectedId,
+          direction,
+          scope: view === 'all' ? undefined : view,
+        })
       } else if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'k' || event.key === 'ArrowUp') {
         event.preventDefault()
         const index = Math.max(0, flat.findIndex((item) => item.id === selectedId))
@@ -236,7 +252,7 @@ export function PanelView({
     return () => window.removeEventListener('keydown', onKey)
   }, [answerDone, collapsible, flat, nudge, now, onAct, queueExit, selectedId, snoozeFor, view])
 
-  function renderItem(item: Item) {
+  function renderItem(item: Item, index: number, total: number) {
     const selected = item.id === selectedId
     const exit = exiting[item.id]
     const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
@@ -251,6 +267,36 @@ export function PanelView({
         )}
       >
         <div className="flex items-start gap-2 border-b border-paper/10 py-1.5" onClick={() => setSelectedId(item.id)}>
+          <div className="mt-0.5 flex flex-col">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-5 w-6 px-0 font-mono text-[11px]"
+              disabled={index === 0}
+              aria-label="Move up"
+              onClick={(event) => {
+                event.stopPropagation()
+                onAct({ type: 'move', id: item.id, direction: 'up', scope: view === 'all' ? undefined : item.kind })
+              }}
+            >
+              ↑
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-5 w-6 px-0 font-mono text-[11px]"
+              disabled={index >= total - 1}
+              aria-label="Move down"
+              onClick={(event) => {
+                event.stopPropagation()
+                onAct({ type: 'move', id: item.id, direction: 'down', scope: view === 'all' ? undefined : item.kind })
+              }}
+            >
+              ↓
+            </Button>
+          </div>
           <Button
             type="button"
             size="sm"
@@ -268,7 +314,9 @@ export function PanelView({
               {item.text}
             </p>
             <p className={`font-mono text-[11px] leading-4 ${exit === 'done' ? 'text-paper/55' : item.rolledDays > 0 ? 'text-signal' : 'text-paper/55'}`}>
-              {exit === 'done' ? 'DONE' : itemStatus(item, now)}
+              {exit === 'done'
+                ? 'DONE'
+                : `${view === 'all' ? `${SECTION[item.kind].toLowerCase()} · ` : ''}${itemStatus(item, now)}`}
             </p>
             {intakeId === item.id && <p className="font-mono text-[11px] text-paper/55">→ TODAY</p>}
             {item.consequence && (
@@ -454,18 +502,15 @@ export function PanelView({
                   ? 'Nothing that can hurt you today. Add a line before it slips.'
                   : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
               </p>
+            ) : view === 'all' ? (
+              <ul>{flat.map((item, index) => renderItem(item, index, flat.length))}</ul>
             ) : (
               visibleKinds.map((section) => {
                 const items = groups[section]
                 if (items.length === 0) return null
                 return (
                   <section key={section} className="mb-3">
-                    {view === 'all' && (
-                      <h2 className="mb-1 font-mono text-[11px] tracking-[0.16em] text-paper/50">
-                        {SECTION[section]} {items.length}
-                      </h2>
-                    )}
-                    <ul>{items.map(renderItem)}</ul>
+                    <ul>{items.map((item, index) => renderItem(item, index, items.length))}</ul>
                   </section>
                 )
               })
@@ -487,7 +532,7 @@ export function PanelView({
             ? 'd done · r roll · 1–4 snooze'
             : morning
               ? "Look once, then I've seen it"
-              : `${HOTKEY_LABEL} · [ ] tabs · x done · s snooze · m mute`}
+              : `${HOTKEY_LABEL} · [ ] tabs · x done · shift+↑↓ sort · s snooze`}
         </span>
         <span className="flex shrink-0 items-center gap-2">
           {debug && <span className="text-signal">DEBUG</span>}

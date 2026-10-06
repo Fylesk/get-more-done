@@ -39,6 +39,8 @@ export interface Item {
   firedSlots: string[]
   keptAt?: string
   sourceObjectiveId?: string
+  /** Lower comes first. The lowest open rank is the strip. */
+  rank: number
 }
 
 export interface WindowSpot {
@@ -169,6 +171,7 @@ export type DataAction =
   | { type: 'spawn-today'; id: string; text?: string }
   | { type: 'check-in'; id: string; text: string }
   | { type: 'snooze-prune'; choice: SnoozeChoice }
+  | { type: 'move'; id: string; direction: 'up' | 'down'; scope?: Kind }
 
 export type Action =
   | DataAction

@@ -36,10 +36,10 @@ function todayItem(now: Date, cutoff: Date, extra: Partial<Item> = {}): Item {
 describe('strip', () => {
   const now = at(2026, 10, 7, 11, 0)
 
-  it('names a short fuse that is inside a day and keeps the Today count separate', () => {
+  it('names the first task in order, and still marks a hot fuse', () => {
     const items = [
-      todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Send the estimate' }),
-      todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Book the walkthrough' }),
+      todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Send the estimate', rank: 0 }),
+      todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Book the walkthrough', rank: 1 }),
       createItem({
         kind: 'short-fuse',
         text: 'File the payroll correction',
@@ -47,14 +47,32 @@ describe('strip', () => {
         dueAt: at(2026, 10, 7, 18).toISOString(),
         consequence: 'people get paid late',
         id: 'fuse',
+        rank: 2,
       }),
     ]
     const strip = evaluate(state(items), now).strip
     expect(strip.todayCount).toBe(2)
-    expect(strip.line).toBe('File the payroll correction is due inside a day.')
-    expect(strip.focusId).toBe('fuse')
+    expect(strip.line).toBe('Send the estimate')
+    expect(strip.focusId).toBe('a')
     expect(strip.hotFuse).toBe(true)
     expect(itemStatus(items[2], now)).not.toContain('people get paid late')
+  })
+
+  it('names a fuse only when that fuse is the first task', () => {
+    const items = [
+      todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Send the estimate', rank: 1 }),
+      createItem({
+        kind: 'short-fuse',
+        text: 'File the payroll correction',
+        now,
+        dueAt: at(2026, 10, 7, 18).toISOString(),
+        id: 'fuse',
+        rank: 0,
+      }),
+    ]
+    const strip = evaluate(state(items), now).strip
+    expect(strip.line).toBe('File the payroll correction is due inside a day.')
+    expect(strip.focusId).toBe('fuse')
   })
 
   it('says overdue in plain words and ignores done items', () => {
@@ -472,9 +490,58 @@ describe('sample day', () => {
     expect(kinds).toEqual(new Set(['today', 'loose', 'short-fuse', 'objective']))
     const ev = evaluate(sample, now, { forceWindows: true })
     expect(ev.strip.todayCount).toBe(2)
-    expect(ev.strip.line).toContain('due inside a day')
+    expect(ev.strip.focusId).toBe(sample.items[0].id)
+    expect(ev.strip.line).toBe('Send the revised estimate · rolled 2 days')
+    expect(ev.strip.hotFuse).toBe(true)
     expect(ev.modal?.reason).toBe('short-fuse-due-today')
     expect(sample.items.find((item) => item.kind === 'short-fuse')?.consequence).toBe('people get paid late')
+  })
+})
+
+describe('order', () => {
+  const now = at(2026, 10, 7, 16, 0)
+
+  it('puts a new line on top, and that line is the strip', () => {
+    const first = todayItem(now, at(2026, 10, 7, 18), { id: 'first', text: 'First', rank: 0 })
+    const added = applyAction(state([first]), { type: 'add', kind: 'today', text: 'Just added' }, now)
+    const top = added.items.find((item) => item.text === 'Just added')
+    expect(top?.rank).toBeLessThan(first.rank)
+    expect(evaluate(added, now).strip.focusId).toBe(top?.id)
+    expect(evaluate(added, now).strip.line).toBe('Just added')
+  })
+
+  it('moves the top task down and the strip follows', () => {
+    const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0 })
+    const b = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Beta', rank: 1 })
+    const moved = applyAction(state([a, b]), { type: 'move', id: 'a', direction: 'down' }, now)
+    expect(evaluate(moved, now).strip.focusId).toBe('b')
+    expect(evaluate(moved, now).strip.line).toBe('Beta')
+    const back = applyAction(moved, { type: 'move', id: 'a', direction: 'up' }, now)
+    expect(evaluate(back, now).strip.focusId).toBe('a')
+  })
+
+  it('does not move the first task further up', () => {
+    const a = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0 })
+    const b = todayItem(now, at(2026, 10, 7, 18), { id: 'b', text: 'Beta', rank: 1 })
+    const moved = applyAction(state([a, b]), { type: 'move', id: 'a', direction: 'up' }, now)
+    expect(moved.items.map((item) => item.id)).toEqual(['a', 'b'])
+    expect(evaluate(moved, now).strip.focusId).toBe('a')
+  })
+
+  it('keeps a fuse from taking the strip when it is not first', () => {
+    const fuse = createItem({
+      kind: 'short-fuse',
+      text: 'Payroll',
+      now,
+      dueAt: at(2026, 10, 6, 18).toISOString(),
+      id: 'fuse',
+      rank: 1,
+    })
+    const task = todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Alpha', rank: 0 })
+    const strip = evaluate(state([fuse, task]), now).strip
+    expect(strip.focusId).toBe('a')
+    expect(strip.line).toBe('Alpha')
+    expect(strip.hotFuse).toBe(true)
   })
 })
 
