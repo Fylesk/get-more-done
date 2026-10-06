@@ -35,6 +35,7 @@ import {
 } from '../shared/urgency'
 import { dayKey } from '../shared/time'
 import { readState, writeState } from './store'
+import { installUpdateIfReady } from './self-update'
 
 const WIDTH = 520
 const STRIP_H = 68
@@ -424,6 +425,17 @@ function rebuildTray(): void {
       },
     },
     {
+      label: 'Check for an update',
+      click: () => {
+        void installUpdateIfReady(quitForUpdate).then((result) => {
+          if (result.action === 'current' && Notification.isSupported()) {
+            new Notification({ title: 'Work Nag', body: 'This is the latest build.' }).show()
+          }
+          if (result.action === 'waiting') console.log('update waiting', result.detail)
+        })
+      },
+    },
+    {
       label: 'Mute when the mic or camera is on',
       type: 'checkbox',
       checked: state.autoMute,
@@ -631,7 +643,14 @@ app.on('window-all-closed', () => {
   if (quitting) app.quit()
 })
 
+function quitForUpdate(): void {
+  quitting = true
+  app.quit()
+}
+
 if (gotLock) app.whenReady().then(async () => {
+  const first = await installUpdateIfReady(quitForUpdate)
+  if (first.action === 'updated') return
   Menu.setApplicationMenu(null)
   dataFile = process.env.WORK_NAG_DATA || path.join(app.getPath('userData'), 'work-nag.json')
   const existed = fs.existsSync(dataFile)
@@ -677,6 +696,9 @@ if (gotLock) app.whenReady().then(async () => {
       setInterval(tick, debug ? 3_000 : 20_000)
       void pollDevices()
       setInterval(() => void pollDevices(), 4_000)
+      const later = () => void installUpdateIfReady(quitForUpdate)
+      setTimeout(later, 20_000)
+      setInterval(later, 10 * 60_000)
     })()
   })
 })

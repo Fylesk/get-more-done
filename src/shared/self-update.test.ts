@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+import { contiguousParts, parseBuildFile, shouldUpdate, updaterScript, updateDirs } from './self-update'
+
+const sha = 'ab'.repeat(32)
+
+describe('finding a published build', () => {
+  it('reads the id and the hash', () => {
+    expect(parseBuildFile(`534d426\n${sha}\n`)).toEqual({ id: '534d426', sha256: sha })
+  })
+
+  it('rejects a file that is still being written', () => {
+    expect(parseBuildFile('534d426\n')).toBeNull()
+    expect(parseBuildFile('')).toBeNull()
+    expect(parseBuildFile(`534d426\nnot-a-hash`)).toBeNull()
+  })
+
+  it('wants the parts in order, and waits if one is missing', () => {
+    expect(contiguousParts(['WorkNag.zip.1', 'WorkNag.zip.0', 'notes.txt'])).toEqual(['WorkNag.zip.0', 'WorkNag.zip.1'])
+    expect(contiguousParts(['WorkNag.zip.0', 'WorkNag.zip.2'])).toBeNull()
+    expect(contiguousParts(['WorkNag.zip.1'])).toBeNull()
+    expect(contiguousParts([])).toBeNull()
+  })
+
+  it('updates only when the published id is different', () => {
+    const remote = { id: 'new', sha256: sha }
+    expect(shouldUpdate('old', remote)).toBe(true)
+    expect(shouldUpdate(null, remote)).toBe(true)
+    expect(shouldUpdate('new', remote)).toBe(false)
+    expect(shouldUpdate('old', null)).toBe(false)
+  })
+
+  it('looks in each synced agent store', () => {
+    const dirs = updateDirs('C:\\Users\\me', ['bc-1', 'bc-2'])
+    expect(dirs[0].replace(/\\/g, '/')).toBe(
+      'C:/Users/me/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-1/files/media/work-nag-windows',
+    )
+    expect(dirs).toHaveLength(2)
+  })
+})
+
+describe('the swap script', () => {
+  it('waits for this process, then copies and restarts', () => {
+    const script = updaterScript({ pid: 4242, staging: 'C:\\Temp\\stage', dest: 'C:\\Users\\me\\AppData\\Local\\WorkNag' })
+    expect(script).toContain('PID eq 4242')
+    expect(script).toContain('robocopy "C:\\Temp\\stage" "C:\\Users\\me\\AppData\\Local\\WorkNag"')
+    expect(script).toContain('Work Nag.exe')
+    expect(script.endsWith('\r\n') || script.includes('\r\n')).toBe(true)
+  })
+})

@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "dist:win": "npm run icon && electron-vite build && electron-builder --win nsis",
-    "dist:win-zip": "npm run icon && electron-vite build && electron-builder --win zip --x64 -c.win.target=zip -c.win.signAndEditExecutable=false",
+    "dist:win-zip": "npm run icon && node scripts/write-build-id.mjs && electron-vite build && electron-builder --win zip --x64 -c.win.target=zip -c.win.signAndEditExecutable=false",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "icon": "node scripts/make-icon.mjs"
@@ -64,6 +64,10 @@
       {
         "from": "build/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "build/build-id.txt",
+        "to": "build-id.txt"
       }
     ],
     "win": {
