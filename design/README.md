@@ -33,7 +33,8 @@ The command:
 2. validates colors, radii, and safe animation bounds;
 3. updates `design/tokens.json`;
 4. writes behavior notes to `design/figma-handoff.json`;
-5. generates `src/renderer/src/design-tokens.css`.
+5. exports named `Strip /`, `Panel /`, `Task /`, and `Nudge /` frames to `design/figma-snapshots`;
+6. generates `src/renderer/src/design-tokens.css`.
 
 After the token and file key are configured in the agent environment, the conversational command can simply be:
 
@@ -53,4 +54,4 @@ These are intentionally constrained. Invalid values stop the pull rather than br
 
 ## What still needs implementation
 
-Prototype connections and frame geometry are design intent, not executable Electron behavior. Changes to `spec/*`, component anatomy, window dimensions, or interaction flows are written to `design/figma-handoff.json` for an agent to review and implement. The pull command never rewrites urgency, persistence, native windows, or timers from arbitrary Figma prototype data.
+Prototype connections and frame geometry are design intent, not executable Electron behavior. Changes to `spec/*`, component anatomy, window dimensions, or interaction flows are written to `design/figma-handoff.json`, and named frames are exported as PNGs, for an agent to review and implement. The pull command never rewrites urgency, persistence, native windows, or timers from arbitrary Figma prototype data.

@@ -18,8 +18,10 @@ if (!response.ok) throw new Error(`Figma returned ${response.status}: ${await re
 const file = await response.json()
 
 const nodes = new Map()
+const screens = []
 function visit(node) {
   if (node?.name?.startsWith('token/') || node?.name?.startsWith('spec/')) nodes.set(node.name, node)
+  if (/^(Strip|Panel|Task|Nudge) \//.test(node?.name ?? '')) screens.push({ id: node.id, name: node.name })
   for (const child of node?.children ?? []) visit(child)
 }
 visit(file.document)
@@ -83,11 +85,35 @@ const notes = {}
 for (const [name, node] of nodes) {
   if (name.startsWith('spec/') && node.characters?.trim()) notes[name.slice(5)] = node.characters.trim()
 }
+const snapshotsDir = path.join(root, 'design', 'figma-snapshots')
+fs.rmSync(snapshotsDir, { recursive: true, force: true })
+fs.mkdirSync(snapshotsDir, { recursive: true })
+const snapshots = []
+if (screens.length > 0) {
+  const ids = screens.map((screen) => screen.id).join(',')
+  const imagesResponse = await fetch(
+    `https://api.figma.com/v1/images/${encodeURIComponent(key)}?ids=${encodeURIComponent(ids)}&format=png&scale=2`,
+    { headers: { 'X-Figma-Token': token } },
+  )
+  if (!imagesResponse.ok) throw new Error(`Figma image export returned ${imagesResponse.status}`)
+  const images = (await imagesResponse.json()).images ?? {}
+  for (const screen of screens) {
+    const url = images[screen.id]
+    if (!url) continue
+    const safe = screen.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const fileName = `${safe}.png`
+    const image = await fetch(url)
+    if (!image.ok) throw new Error(`Could not download ${screen.name}`)
+    fs.writeFileSync(path.join(snapshotsDir, fileName), Buffer.from(await image.arrayBuffer()))
+    snapshots.push({ name: screen.name, file: `design/figma-snapshots/${fileName}` })
+  }
+}
+
 const tokensFile = path.join(root, 'design', 'tokens.json')
 fs.writeFileSync(tokensFile, `${JSON.stringify(tokens, null, 2)}\n`)
 fs.writeFileSync(
   path.join(root, 'design', 'figma-handoff.json'),
-  `${JSON.stringify({ fileKey: key, fileName: file.name, pulledAt: new Date().toISOString(), notes }, null, 2)}\n`,
+  `${JSON.stringify({ fileKey: key, fileName: file.name, pulledAt: new Date().toISOString(), notes, snapshots }, null, 2)}\n`,
 )
 execFileSync(process.execPath, [path.join(root, 'scripts', 'generate-design-tokens.mjs')], { stdio: 'inherit' })
-console.log(`pulled ${file.name}: ${Object.keys(notes).length} behavior notes`)
+console.log(`pulled ${file.name}: ${snapshots.length} screens, ${Object.keys(notes).length} behavior notes`)
