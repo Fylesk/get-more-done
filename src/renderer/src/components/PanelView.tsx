@@ -39,6 +39,7 @@ import {
   GripVertical,
   Mic,
   MessageCircle,
+  Repeat2,
   RotateCcw,
   UserRoundPlus,
   Video,
@@ -56,6 +57,7 @@ import { FollowUpPicker } from '@/components/FollowUpPicker'
 import { KindIcon } from '@/components/KindIcon'
 import { Mark } from '@/components/Mark'
 import { NudgeView } from '@/components/NudgeView'
+import { RecurringView } from '@/components/RecurringView'
 import { WindowControls } from '@/components/WindowControls'
 import { cn } from '@/lib/utils'
 import { assignedItems, followUpStatus } from '@shared/followUps'
@@ -68,12 +70,13 @@ const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
   '4': 'tomorrow-morning',
 }
 
-type View = 'all' | Kind | 'assigned' | 'done'
+type View = 'all' | Kind | 'assigned' | 'recurring' | 'done'
 
 const TABS: { id: View; label: string }[] = [
   { id: 'all', label: 'All' },
   ...KINDS.map((kind) => ({ id: kind, label: KIND_LABEL[kind] })),
   { id: 'assigned', label: 'Assigned' },
+  { id: 'recurring', label: 'Recurring' },
   { id: 'done', label: 'Done' },
 ]
 
@@ -118,6 +121,7 @@ function TabIcon({ view, className }: { view: View; className?: string }) {
   const props = { size: 14, strokeWidth: 2.25, className, 'aria-hidden': true }
   if (view === 'all') return <List {...props} />
   if (view === 'assigned') return <UserRoundPlus {...props} />
+  if (view === 'recurring') return <Repeat2 {...props} />
   if (view === 'done') return <CheckCheck {...props} />
   return <KindIcon kind={view} {...props} />
 }
@@ -221,7 +225,8 @@ export function PanelView({
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
   const [dropOrder, setDropOrder] = useState<{ view: View; ids: string[] } | null>(null)
-  const base = view === 'all' ? ordered : view === 'assigned' ? assigned : view === 'done' ? [] : groups[view]
+  const base =
+    view === 'all' ? ordered : view === 'assigned' ? assigned : view === 'done' || view === 'recurring' ? [] : groups[view]
   const flat =
     dropOrder && dropOrder.view === view
       ? base.slice().sort((a, b) => dropOrder.ids.indexOf(a.id) - dropOrder.ids.indexOf(b.id))
@@ -284,7 +289,7 @@ export function PanelView({
   }
 
   function reorder(id: string, toIndex: number) {
-    if (view === 'done' || view === 'assigned') return
+    if (view === 'done' || view === 'assigned' || view === 'recurring') return
     onAct({ type: 'reorder', id, toIndex, scope: view === 'all' ? undefined : view })
   }
 
@@ -313,6 +318,7 @@ export function PanelView({
     loose: groups.loose.length,
     objective: groups.objective.length,
     assigned: assigned.length,
+    recurring: state.recurring.filter((template) => !template.paused).length,
     done: done.length,
   }
 
@@ -377,6 +383,7 @@ export function PanelView({
         selectedId &&
         view !== 'done' &&
         view !== 'assigned' &&
+        view !== 'recurring' &&
         event.shiftKey &&
         (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'K' || event.key === 'J')
       ) {
@@ -735,7 +742,7 @@ export function PanelView({
               </Button>
             </div>
           )}
-          <nav className="no-drag mx-3 mt-2 grid grid-cols-7 gap-1 rounded-lg bg-paper/[0.05] p-1" aria-label="Show">
+          <nav className="no-drag mx-3 mt-2 grid grid-cols-8 gap-0.5 rounded-lg bg-paper/[0.05] p-1" aria-label="Show">
             {TABS.map((tab) => {
               const active = tab.id === view
               return (
@@ -762,7 +769,15 @@ export function PanelView({
             })}
           </nav>
           <div className="no-drag min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {view === 'done' ? (
+            {view === 'recurring' ? (
+              <RecurringView
+                now={now}
+                templates={state.recurring}
+                onAdd={(template) => onAct({ type: 'add-recurring', template })}
+                onToggle={(id) => onAct({ type: 'toggle-recurring', id })}
+                onDelete={(id) => onAct({ type: 'delete-recurring', id })}
+              />
+            ) : view === 'done' ? (
               done.length === 0 ? (
                 <EmptyNote icon={CheckCheck}>Nothing finished this week yet.</EmptyNote>
               ) : (
@@ -805,13 +820,15 @@ export function PanelView({
               </DndContext>
             )}
           </div>
-          <Composer
-            now={now}
-            kind={kind}
-            onKind={setKind}
-            inputRef={inputRef}
-            onAdd={(draft) => onAct({ type: 'add', ...draft })}
-          />
+          {view !== 'recurring' && (
+            <Composer
+              now={now}
+              kind={kind}
+              onKind={setKind}
+              inputRef={inputRef}
+              onAdd={(draft) => onAct({ type: 'add', ...draft })}
+            />
+          )}
         </>
       )}
 

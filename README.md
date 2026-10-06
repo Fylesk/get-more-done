@@ -35,6 +35,8 @@ Once each morning the panel opens by itself until you acknowledge the list.
 
 **Assigned work.** The person-plus action on a task marks it as being with somebody else and asks when you want to follow up: 1 hour, tomorrow, 3 days, 1 week, or a custom local date and time. It leaves the active list and sits in Assigned. Once 75% of that wait has passed, the strip adds a quiet second line. At the deadline, the follow-up replaces the top task and the strip gets a red frame. Follow-ups never create a Windows notification or an MSN nudge. In Assigned, the message action records the follow-up and asks for the next time; the return action puts the task back on your active list. Assigned work can still be marked done.
 
+**Recurring work.** Recurring contains templates that create Today tasks automatically. A template can run every day (or weekdays only), on selected weekdays, on a numbered day of the month (optionally the last day in shorter months), or every N days from its start date. It can start at the beginning of the day or at a chosen local time, and every occurrence uses the same user-set same-day deadline. Start and end dates, pause/resume, delete, and “don't create another while the previous occurrence is open” are included. The current date is materialized on launch and on the normal scheduler tick, with an occurrence key preventing duplicates after restart.
+
 Snooze choices are 10 minutes, 1 hour, after lunch (1:15pm, or 90 minutes if lunch has passed), and tomorrow morning (8:30am). Snoozes are counted. After 2 in a day the gaps halve. After 4 the copy gets blunt and “tomorrow morning” stops being a way out.
 
 ## Develop

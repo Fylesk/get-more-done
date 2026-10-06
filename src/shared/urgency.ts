@@ -32,6 +32,7 @@ import {
   sampleCutoff,
 } from './time'
 import { isAssigned, nextFollowUps } from './followUps'
+import { createRecurringTemplate, normalizeRecurring } from './recurring'
 
 /** Pure rules for what gets nagged, and how hard. No Electron, no DOM. */
 
@@ -57,6 +58,7 @@ export function emptyState(): PersistedState {
     autostart: true,
     autoMute: true,
     pruneSnoozes: 0,
+    recurring: [],
   }
 }
 
@@ -829,6 +831,19 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
           item.id === action.id ? { ...item, assignedAt: undefined, followUpAt: undefined } : item,
         ),
       }
+    case 'add-recurring': {
+      const template = createRecurringTemplate(action.template, now)
+      return template ? { ...state, recurring: [...state.recurring, template] } : state
+    }
+    case 'toggle-recurring':
+      return {
+        ...state,
+        recurring: state.recurring.map((template) =>
+          template.id === action.id ? { ...template, paused: !template.paused } : template,
+        ),
+      }
+    case 'delete-recurring':
+      return { ...state, recurring: state.recurring.filter((template) => template.id !== action.id) }
     default:
       return state
   }
@@ -1124,6 +1139,8 @@ export function normalizeItem(raw: unknown): Item | null {
     sourceObjectiveId: value.sourceObjectiveId,
     assignedAt: value.assignedAt,
     followUpAt: value.followUpAt,
+    sourceRecurringId: value.sourceRecurringId,
+    recurrenceKey: value.recurrenceKey,
     rank: typeof value.rank === 'number' && Number.isFinite(value.rank) ? value.rank : Number.NaN,
     sectionRank:
       typeof value.sectionRank === 'number' && Number.isFinite(value.sectionRank) ? value.sectionRank : Number.NaN,
@@ -1151,6 +1168,9 @@ export function normalizeState(raw: unknown): PersistedState {
     muteSource: value.muteSource === 'auto' || value.muteSource === 'manual' ? value.muteSource : undefined,
     autoMuteHeld: value.autoMuteHeld === true ? true : undefined,
     muteNote: typeof value.muteNote === 'string' ? value.muteNote.slice(0, 80) : undefined,
+    recurring: Array.isArray(value.recurring)
+      ? value.recurring.map(normalizeRecurring).filter((template): template is NonNullable<typeof template> => template !== null)
+      : [],
   }
 }
 

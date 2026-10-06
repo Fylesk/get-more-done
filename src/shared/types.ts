@@ -52,6 +52,9 @@ export interface Item {
   /** Dormant with a third party until the follow-up clock wakes it. */
   assignedAt?: string
   followUpAt?: string
+  /** Generated occurrence of a recurring template. */
+  sourceRecurringId?: string
+  recurrenceKey?: string
   /** Order in All. Lower comes first. The lowest open rank is the strip. */
   rank: number
   /** Order inside this item's own kind tab, separate from All. */
@@ -109,7 +112,30 @@ export interface PersistedState {
   autoMuteHeld?: boolean
   /** What triggered the automatic mute, e.g. "Mic · Teams". */
   muteNote?: string
+  recurring: RecurringTemplate[]
 }
+
+export type RecurrencePattern =
+  | { type: 'daily'; weekdaysOnly: boolean }
+  | { type: 'weekly'; weekdays: number[] }
+  | { type: 'monthly'; day: number; useLastDay: boolean }
+  | { type: 'interval'; everyDays: number }
+
+export interface RecurringTemplate {
+  id: string
+  text: string
+  pattern: RecurrencePattern
+  startDate: string
+  endDate?: string
+  createMode: 'start-of-day' | 'time'
+  createTime: string
+  deadlineTime: string
+  skipIfOpen: boolean
+  paused: boolean
+  createdAt: string
+}
+
+export type RecurringDraft = Omit<RecurringTemplate, 'id' | 'createdAt' | 'paused'>
 
 export interface DeviceUse {
   mic: boolean
@@ -212,6 +238,9 @@ export type DataAction =
   | { type: 'reorder'; id: string; toIndex: number; scope?: Kind }
   | { type: 'assign'; id: string; followUpAt: string }
   | { type: 'unassign'; id: string }
+  | { type: 'add-recurring'; template: RecurringDraft }
+  | { type: 'toggle-recurring'; id: string }
+  | { type: 'delete-recurring'; id: string }
 
 export type Action =
   | DataAction

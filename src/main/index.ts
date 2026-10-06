@@ -34,6 +34,7 @@ import {
   TOASTS_BEFORE_SHAKE,
 } from '../shared/urgency'
 import { dayKey } from '../shared/time'
+import { materializeRecurring } from '../shared/recurring'
 import { readState, writeState } from './store'
 import { installUpdateIfReady } from './self-update'
 import designTokens from '../../design/tokens.json'
@@ -247,7 +248,8 @@ function showToast(plan: ModalPlan, now: Date): void {
 function tick(): void {
   const now = new Date()
   const opts = ruleOptionsFromDebug(debug)
-  const next = reconcile(state)
+  const recurring = materializeRecurring(state, now)
+  const next = reconcile(recurring)
   if (next !== state) {
     state = next
     persist()
@@ -672,6 +674,8 @@ if (gotLock) app.whenReady().then(async () => {
     loadError = undefined
     persist()
   }
+  state = materializeRecurring(state, new Date())
+  persist()
   console.log('data', dataFile)
   applyAutostart(state.autostart)
   ensureShortcuts()
