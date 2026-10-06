@@ -120,3 +120,7 @@ This repo can run the strip, the panel, and a debug nudge on Linux. These behavi
 - The tray icon, the shake moving the native window, and the nudge sound on the default audio device.
 - Windows notifications (Focus Assist and company policy can hide them) and the desktop and Start Menu shortcuts.
 - Remembering the right monitor after a dock or display change.
+
+## Personal computer
+
+A Telegram bot can carry this repo to a personal Cursor when the work account cannot be added there. The token stays in `.telegram/token` and is never committed. `npm run telegram:work` waits for the handshake word, then uploads a git bundle in parts small enough for the bot to download. The personal computer reads the bot description and the `p_00` commands, downloads those parts, and checks the sha256. `npm run telegram:listen` keeps doing that after the clone. A bot cannot read its own chat, so the listener must follow `getMyDescription` and `getMyCommands` rather than `getUpdates`.
