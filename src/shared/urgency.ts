@@ -31,6 +31,7 @@ import {
   MORNING_MINUTE,
   sampleCutoff,
 } from './time'
+import { isAssigned, nextFollowUps } from './followUps'
 
 /** Pure rules for what gets nagged, and how hard. No Electron, no DOM. */
 
@@ -60,7 +61,7 @@ export function emptyState(): PersistedState {
 }
 
 export function openItems(items: Item[]): Item[] {
-  return items.filter((item) => !item.doneAt)
+  return items.filter((item) => !item.doneAt && !isAssigned(item))
 }
 
 export function loosePile(items: Item[]): Item[] {
@@ -129,6 +130,7 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
   const hotFuse = overdue.length > 0 || inside.length > 0
 
   const top = orderedOpen(state.items)[0]
+  const followUps = nextFollowUps(state.items, now)
   let line = 'Nothing that can hurt you today.'
   let focusId: string | undefined
   if (top) {
@@ -143,11 +145,23 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
 
   const finishedToday = state.dayLedger?.day === dayKey(now) ? state.dayLedger.finished : 0
   if (!top && !alert && finishedToday > 0) line = 'Nothing on Today.'
+  let followUpId: string | undefined
+  let secondaryLine: string | undefined
+  if (followUps.due) {
+    line = `Follow up: ${followUps.due.text}`
+    focusId = undefined
+    followUpId = followUps.due.id
+  } else if (followUps.soon) {
+    secondaryLine = `Follow up soon: ${followUps.soon.text}`
+  }
 
   return {
     todayCount,
     line,
     focusId,
+    secondaryLine,
+    followUpId,
+    followUpDue: !!followUps.due,
     alert,
     meetingMute: state.meetingMute,
     muteNote: state.meetingMute && state.muteSource === 'auto' ? state.muteNote : undefined,
@@ -806,9 +820,37 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
       return snoozePrune(state, action.choice, now, opts)
     case 'reorder':
       return reorderItem(state, action.id, action.toIndex, action.scope)
+    case 'assign':
+      return assignItem(state, action.id, action.followUpAt, now)
+    case 'unassign':
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.id === action.id ? { ...item, assignedAt: undefined, followUpAt: undefined } : item,
+        ),
+      }
     default:
       return state
   }
+}
+
+function assignItem(state: PersistedState, id: string, followUpAt: string, now: Date): PersistedState {
+  const due = new Date(followUpAt)
+  if (!Number.isFinite(due.getTime()) || due.getTime() <= now.getTime()) return state
+  const next = {
+    ...state,
+    items: state.items.map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            assignedAt: now.toISOString(),
+            followUpAt: due.toISOString(),
+            snoozeUntil: undefined,
+          }
+        : item,
+    ),
+  }
+  return clearItemPending(next, id)
 }
 
 function finishItem(state: PersistedState, id: string, now: Date): PersistedState {
@@ -1080,6 +1122,8 @@ export function normalizeItem(raw: unknown): Item | null {
     firedSlots: Array.isArray(value.firedSlots) ? value.firedSlots.filter((slot) => typeof slot === 'string') : [],
     keptAt: value.keptAt,
     sourceObjectiveId: value.sourceObjectiveId,
+    assignedAt: value.assignedAt,
+    followUpAt: value.followUpAt,
     rank: typeof value.rank === 'number' && Number.isFinite(value.rank) ? value.rank : Number.NaN,
     sectionRank:
       typeof value.sectionRank === 'number' && Number.isFinite(value.sectionRank) ? value.sectionRank : Number.NaN,

@@ -9,6 +9,7 @@ export function App() {
   const [host, setHost] = useState<HostSnapshot | null>(null)
   const [bootError, setBootError] = useState('')
   const [now, setNow] = useState(() => new Date())
+  const [showAssigned, setShowAssigned] = useState(false)
 
   useEffect(() => {
     let stop = () => {}
@@ -73,11 +74,27 @@ export function App() {
     return (
       <StripView
         strip={evaluation!.strip}
-        onOpen={() => void act({ type: 'set-expanded', expanded: true })}
+        onOpen={() => {
+          setShowAssigned(false)
+          void act({ type: 'set-expanded', expanded: true })
+        }}
+        onFollowUp={() => {
+          setShowAssigned(true)
+          void act({ type: 'set-expanded', expanded: true })
+        }}
         onAct={(action) => void act(action)}
       />
     )
   }
 
-  return <PanelView host={host} now={now} nudge={nudge} morning={morning} onAct={(action) => void act(action)} />
+  return (
+    <PanelView
+      host={host}
+      now={now}
+      nudge={nudge}
+      morning={morning}
+      showAssigned={showAssigned}
+      onAct={(action) => void act(action)}
+    />
+  )
 }

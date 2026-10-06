@@ -49,6 +49,9 @@ export interface Item {
   firedSlots: string[]
   keptAt?: string
   sourceObjectiveId?: string
+  /** Dormant with a third party until the follow-up clock wakes it. */
+  assignedAt?: string
+  followUpAt?: string
   /** Order in All. Lower comes first. The lowest open rank is the strip. */
   rank: number
   /** Order inside this item's own kind tab, separate from All. */
@@ -137,6 +140,11 @@ export interface StripModel {
   line: string
   /** The open item the line is about, when the line names one. */
   focusId?: string
+  /** A quiet follow-up line shown after 75% of the wait has passed. */
+  secondaryLine?: string
+  /** An expired follow-up replaces the top task but never creates a nudge. */
+  followUpId?: string
+  followUpDue: boolean
   alert: boolean
   meetingMute: boolean
   /** Set when the mic or camera turned meeting mute on. */
@@ -202,6 +210,8 @@ export type DataAction =
   | { type: 'snooze-prune'; choice: SnoozeChoice }
   /** Without a scope this reorders All (and the strip). With one, only that kind's tab. */
   | { type: 'reorder'; id: string; toIndex: number; scope?: Kind }
+  | { type: 'assign'; id: string; followUpAt: string }
+  | { type: 'unassign'; id: string }
 
 export type Action =
   | DataAction

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BellOff, Check, CornerDownLeft, Flame, Mic, Plus, X } from 'lucide-react'
+import { BellOff, Check, CornerDownLeft, Flame, MessageCircle, Mic, Plus, X } from 'lucide-react'
 import { pickDoneLine } from '@shared/doneLines'
 import type { Action, StripModel } from '@shared/types'
 import { CountTick } from '@/components/CountTick'
@@ -12,10 +12,12 @@ import { cn } from '@/lib/utils'
 export function StripView({
   strip,
   onOpen,
+  onFollowUp,
   onAct,
 }: {
   strip: StripModel
   onOpen: () => void
+  onFollowUp: () => void
   onAct: (action: Action) => void
 }) {
   const [adding, setAdding] = useState(false)
@@ -72,7 +74,13 @@ export function StripView({
   const ghost = alert ? 'text-ink/75 hover:bg-ink/15 hover:text-ink' : undefined
 
   return (
-    <div className={cn('drag flex h-full items-center gap-2 pl-3 pr-2', alert ? 'bg-signal text-ink' : 'bg-ink text-paper')}>
+    <div
+      className={cn(
+        'drag flex h-full items-center gap-2 pl-3 pr-2',
+        alert ? 'bg-signal text-ink' : 'bg-ink text-paper',
+        strip.followUpDue && !alert && 'ring-2 ring-inset ring-signal',
+      )}
+    >
       <Mark size={22} tone={alert ? 'ink' : 'signal'} />
 
       {adding ? (
@@ -116,7 +124,7 @@ export function StripView({
           <button
             type="button"
             className="no-drag group relative flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md py-1.5 pr-2 text-left"
-            onClick={onOpen}
+            onClick={strip.followUpDue ? onFollowUp : onOpen}
             title="Open the list"
           >
             <span
@@ -131,8 +139,13 @@ export function StripView({
             {strip.hotFuse && !alert && (
               <Flame size={14} strokeWidth={2.5} className="-ml-1 shrink-0 text-signal" aria-label="A short fuse is due inside a day" />
             )}
-            <span className="truncate text-[14px] font-medium leading-none group-hover:underline group-hover:decoration-current/30 group-hover:underline-offset-4">
-              {strip.line}
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-[14px] font-medium leading-none group-hover:underline group-hover:decoration-current/30 group-hover:underline-offset-4">
+                {strip.line}
+              </span>
+              {strip.secondaryLine && (
+                <span className="truncate font-mono text-[10px] leading-none text-signal">{strip.secondaryLine}</span>
+              )}
             </span>
             {strip.meetingMute && (
               <span title={strip.muteNote ? `Muted: ${strip.muteNote}` : 'Meeting mute on'} className="flex shrink-0">
@@ -150,7 +163,19 @@ export function StripView({
             )}
           </button>
 
-          {strip.focusId && (
+          {strip.followUpDue ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="no-drag h-8 gap-1.5 rounded-full border-signal pl-2 pr-3 text-[12px] text-signal"
+              title="Open assigned follow-ups"
+              onClick={onFollowUp}
+            >
+              <MessageCircle size={14} strokeWidth={2.5} />
+              Follow up
+            </Button>
+          ) : strip.focusId ? (
             <Button
               type="button"
               size="sm"
@@ -164,7 +189,7 @@ export function StripView({
               <Check size={15} strokeWidth={2.75} />
               Done
             </Button>
-          )}
+          ) : null}
           <Button
             type="button"
             size="icon"

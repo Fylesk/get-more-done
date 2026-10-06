@@ -38,6 +38,9 @@ import {
   Clock,
   GripVertical,
   Mic,
+  MessageCircle,
+  RotateCcw,
+  UserRoundPlus,
   Video,
   List,
   Pin,
@@ -49,11 +52,13 @@ import { Button } from '@/components/ui/button'
 import { Composer } from '@/components/Composer'
 import { CountTick } from '@/components/CountTick'
 import { FlashBar } from '@/components/FlashBar'
+import { FollowUpPicker } from '@/components/FollowUpPicker'
 import { KindIcon } from '@/components/KindIcon'
 import { Mark } from '@/components/Mark'
 import { NudgeView } from '@/components/NudgeView'
 import { WindowControls } from '@/components/WindowControls'
 import { cn } from '@/lib/utils'
+import { assignedItems, followUpStatus } from '@shared/followUps'
 
 const KIND_BY_KEY: Kind[] = KINDS
 const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
@@ -63,11 +68,12 @@ const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
   '4': 'tomorrow-morning',
 }
 
-type View = 'all' | Kind | 'done'
+type View = 'all' | Kind | 'assigned' | 'done'
 
 const TABS: { id: View; label: string }[] = [
   { id: 'all', label: 'All' },
   ...KINDS.map((kind) => ({ id: kind, label: KIND_LABEL[kind] })),
+  { id: 'assigned', label: 'Assigned' },
   { id: 'done', label: 'Done' },
 ]
 
@@ -110,6 +116,7 @@ function SortableRow({
 function TabIcon({ view, className }: { view: View; className?: string }) {
   const props = { size: 14, strokeWidth: 2.25, className, 'aria-hidden': true }
   if (view === 'all') return <List {...props} />
+  if (view === 'assigned') return <UserRoundPlus {...props} />
   if (view === 'done') return <CheckCheck {...props} />
   return <KindIcon kind={view} {...props} />
 }
@@ -195,22 +202,25 @@ export function PanelView({
   now,
   nudge,
   morning,
+  showAssigned,
   onAct,
 }: {
   host: HostSnapshot
   now: Date
   nudge: NudgePresentation | null
   morning: boolean
+  showAssigned?: boolean
   onAct: (action: Action) => void
 }) {
   const { state, debug, trayOk } = host
   const rules = ruleOptionsFromDebug(debug)
   const groups = groupOpen(state.items)
   const ordered = orderedOpen(state.items)
+  const assigned = assignedItems(state.items)
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
   const [dropOrder, setDropOrder] = useState<{ view: View; ids: string[] } | null>(null)
-  const base = view === 'all' ? ordered : view === 'done' ? [] : groups[view]
+  const base = view === 'all' ? ordered : view === 'assigned' ? assigned : view === 'done' ? [] : groups[view]
   const flat =
     dropOrder && dropOrder.view === view
       ? base.slice().sort((a, b) => dropOrder.ids.indexOf(a.id) - dropOrder.ids.indexOf(b.id))
@@ -222,6 +232,7 @@ export function PanelView({
   const [selectedId, setSelectedId] = useState<string | null>(flat[0]?.id ?? null)
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
+  const [assignFor, setAssignFor] = useState<string | null>(null)
   const [exiting, setExiting] = useState<Record<string, ExitKind>>({})
   const exitingRef = useRef<Record<string, ExitKind>>({})
   const [slamming, setSlamming] = useState(false)
@@ -272,7 +283,7 @@ export function PanelView({
   }
 
   function reorder(id: string, toIndex: number) {
-    if (view === 'done') return
+    if (view === 'done' || view === 'assigned') return
     onAct({ type: 'reorder', id, toIndex, scope: view === 'all' ? undefined : view })
   }
 
@@ -300,8 +311,13 @@ export function PanelView({
     'short-fuse': groups['short-fuse'].length,
     loose: groups.loose.length,
     objective: groups.objective.length,
+    assigned: assigned.length,
     done: done.length,
   }
+
+  useEffect(() => {
+    if (showAssigned) setView('assigned')
+  }, [showAssigned])
 
   useEffect(() => {
     if (!nudge) inputRef.current?.focus()
@@ -359,6 +375,7 @@ export function PanelView({
       } else if (
         selectedId &&
         view !== 'done' &&
+        view !== 'assigned' &&
         event.shiftKey &&
         (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'K' || event.key === 'J')
       ) {
@@ -485,6 +502,12 @@ export function PanelView({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            <RowAction
+              icon={UserRoundPlus}
+              label="Assign to someone"
+              active={assignFor === item.id}
+              onClick={() => setAssignFor(assignFor === item.id ? null : item.id)}
+            />
             {item.kind === 'objective' && item.nextStep && (
               <RowAction icon={ArrowUpToLine} label="Put the next step on Today" onClick={() => landStep(item.id)} />
             )}
@@ -499,6 +522,17 @@ export function PanelView({
             />
           </div>
         </div>
+
+        {assignFor === item.id && (
+          <FollowUpPicker
+            now={now}
+            onCancel={() => setAssignFor(null)}
+            onPick={(followUpAt) => {
+              setAssignFor(null)
+              onAct({ type: 'assign', id: item.id, followUpAt })
+            }}
+          />
+        )}
 
         {item.kind === 'loose' && pile.length > 7 && !item.keptAt && (
           <div className="flex gap-1 pb-2 pl-[3.25rem]">
@@ -551,6 +585,65 @@ export function PanelView({
         </>
         )}
       </SortableRow>
+    )
+  }
+
+  function renderAssigned(item: Item) {
+    const exit = exiting[item.id]
+    const due = item.followUpAt ? now.getTime() >= new Date(item.followUpAt).getTime() : false
+    return (
+      <li
+        key={item.id}
+        className={cn(
+          'relative overflow-hidden rounded-lg border px-2 py-2',
+          due ? 'border-signal/65 bg-signal/[0.07]' : 'border-paper/10 bg-paper/[0.035]',
+          exit === 'done' && 'nag-done-exit',
+        )}
+      >
+        {exit === 'done' && (
+          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg bg-signal pr-4 text-ink">
+            <span className="text-[15px] font-semibold tracking-tight">{cheerRef.current[item.id]}</span>
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            title="Done"
+            aria-label={`Done: ${item.text}`}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-paper/30 text-transparent transition-colors hover:border-signal hover:bg-signal/10 hover:text-signal"
+            onClick={() => answerDone(item.id, false)}
+          >
+            <Check size={13} strokeWidth={3} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-medium">{item.text}</p>
+            <p className={cn('mt-0.5 flex items-center gap-1.5 font-mono text-[11px]', due ? 'text-signal' : 'text-paper/50')}>
+              <UserRoundPlus size={11} strokeWidth={2.25} />
+              {followUpStatus(item, now)}
+            </p>
+          </div>
+          <RowAction
+            icon={MessageCircle}
+            label={due ? 'Followed up — set the next reminder' : 'Change follow-up time'}
+            active={assignFor === item.id}
+            onClick={() => setAssignFor(assignFor === item.id ? null : item.id)}
+          />
+          <RowAction icon={RotateCcw} label="Back to me" onClick={() => onAct({ type: 'unassign', id: item.id })} />
+        </div>
+        {assignFor === item.id && (
+          <div className="mt-2">
+            <FollowUpPicker
+              now={now}
+              rescheduling
+              onCancel={() => setAssignFor(null)}
+              onPick={(followUpAt) => {
+                setAssignFor(null)
+                onAct({ type: 'assign', id: item.id, followUpAt })
+              }}
+            />
+          </div>
+        )}
+      </li>
     )
   }
 
@@ -641,7 +734,7 @@ export function PanelView({
               </Button>
             </div>
           )}
-          <nav className="no-drag mx-3 mt-2 grid grid-cols-6 gap-1 rounded-lg bg-paper/[0.05] p-1" aria-label="Show">
+          <nav className="no-drag mx-3 mt-2 grid grid-cols-7 gap-1 rounded-lg bg-paper/[0.05] p-1" aria-label="Show">
             {TABS.map((tab) => {
               const active = tab.id === view
               return (
@@ -652,7 +745,7 @@ export function PanelView({
                   title={`${tab.label} ([ ])`}
                   onClick={() => setView(tab.id)}
                   className={cn(
-                    'flex flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors',
+                    'flex min-w-0 flex-col items-center gap-1 rounded-md py-1.5 text-[10px] font-medium transition-colors',
                     active ? 'bg-ink text-paper shadow-[0_0_0_1px_rgba(243,236,223,0.12)]' : 'text-paper/50 hover:bg-paper/[0.06] hover:text-paper',
                   )}
                 >
@@ -662,7 +755,7 @@ export function PanelView({
                       {counts[tab.id]}
                     </CountTick>
                   </span>
-                  <span>{tab.label}</span>
+                  <span className="max-w-full truncate">{tab.label}</span>
                 </button>
               )
             })}
@@ -691,11 +784,18 @@ export function PanelView({
                 </ul>
               )
             ) : flat.length === 0 ? (
-              <EmptyNote icon={view === 'all' ? List : undefined} kind={view === 'all' ? undefined : view}>
+              <EmptyNote
+                icon={view === 'all' ? List : view === 'assigned' ? UserRoundPlus : undefined}
+                kind={view === 'all' || view === 'assigned' ? undefined : view}
+              >
                 {view === 'all'
                   ? 'Nothing that can hurt you today. Add a line before it slips.'
+                  : view === 'assigned'
+                    ? 'Nothing is with someone else.'
                   : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
               </EmptyNote>
+            ) : view === 'assigned' ? (
+              <ul className="flex flex-col gap-1">{flat.map(renderAssigned)}</ul>
             ) : (
               <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]} onDragEnd={onDragEnd}>
                 <SortableContext items={flat.map((item) => item.id)} strategy={verticalListSortingStrategy}>
