@@ -52,6 +52,7 @@ describe('strip', () => {
     const strip = evaluate(state(items), now).strip
     expect(strip.todayCount).toBe(2)
     expect(strip.line).toBe('File the payroll correction is due inside a day.')
+    expect(strip.focusId).toBe('fuse')
     expect(strip.hotFuse).toBe(true)
     expect(itemStatus(items[2], now)).not.toContain('people get paid late')
   })
@@ -68,13 +69,22 @@ describe('strip', () => {
     const strip = evaluate(state([done, fuse]), now).strip
     expect(strip.todayCount).toBe(0)
     expect(strip.line).toBe('Payroll is overdue.')
+    expect(strip.focusId).toBe('fuse')
   })
 
   it('shows a rolled Today item when nothing is closer', () => {
     const item = todayItem(now, at(2026, 10, 7, 18), { rolledDays: 2, text: 'Send the estimate' })
     const strip = evaluate(state([item]), now).strip
     expect(strip.line).toBe('Send the estimate · rolled 2 days')
+    expect(strip.focusId).toBe('today')
     expect(itemStatus(item, now)).toBe('by 6pm · rolled 2 days')
+  })
+
+  it('drops the focus when the strip is only saying Today is clear', () => {
+    const done = applyAction(state([todayItem(now, at(2026, 10, 7, 18))]), { type: 'done', id: 'today' }, now)
+    const strip = evaluate(done, now).strip
+    expect(strip.line).toBe('Nothing on Today.')
+    expect(strip.focusId).toBeUndefined()
   })
 })
 

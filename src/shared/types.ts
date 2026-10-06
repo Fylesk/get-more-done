@@ -107,6 +107,8 @@ export interface ModalPlan {
 export interface StripModel {
   todayCount: number
   line: string
+  /** The open item the line is about, when the line names one. */
+  focusId?: string
   alert: boolean
   meetingMute: boolean
   hotFuse: boolean

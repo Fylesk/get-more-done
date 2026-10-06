@@ -129,25 +129,34 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
   const hotFuse = overdue.length > 0 || inside.length > 0
 
   let line = 'Nothing that can hurt you today.'
-  if (overdue[0]) line = `${overdue[0].text} is overdue.`
-  else if (inside[0]) {
+  let focusId: string | undefined
+  if (overdue[0]) {
+    line = `${overdue[0].text} is overdue.`
+    focusId = overdue[0].id
+  } else if (inside[0]) {
     line =
       inside.length > 1
         ? `${inside.length} due inside a day. ${inside[0].text}.`
         : `${inside[0].text} is due inside a day.`
+    focusId = inside[0].id
   } else if (hot) {
     line =
       hot.kind === 'today' && hot.rolledDays > 0
         ? `${hot.text} · rolled ${hot.rolledDays} ${hot.rolledDays === 1 ? 'day' : 'days'}`
         : hot.text
+    focusId = hot.id
   }
 
   const finishedToday = state.dayLedger?.day === dayKey(now) ? state.dayLedger.finished : 0
-  if (!alert && !hotFuse && todayCount === 0 && finishedToday > 0) line = 'Nothing on Today.'
+  if (!alert && !hotFuse && todayCount === 0 && finishedToday > 0) {
+    line = 'Nothing on Today.'
+    focusId = undefined
+  }
 
   return {
     todayCount,
     line,
+    focusId,
     alert,
     meetingMute: state.meetingMute,
     hotFuse,
