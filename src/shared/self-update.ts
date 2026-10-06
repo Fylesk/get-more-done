@@ -48,32 +48,20 @@ export function updateDirs(home: string, storeNames: string[]): string[] {
   )
 }
 
-/**
- * Waits until this process is gone, copies the staged folder over the install, and starts the new exe.
- * Robocopy's success codes are non-zero, so the script does not check them.
- */
-export function updaterScript(options: { pid: number; staging: string; dest: string }): string {
-  const staging = options.staging.replace(/"/g, '')
-  const dest = options.dest.replace(/"/g, '')
-  const exe = path.join(dest, 'Work Nag.exe')
+/** Hidden PowerShell swap. No console window, and it removes the lock when it finishes. */
+export function updaterScript(options: { pid: number; staging: string; dest: string; lock: string }): string {
+  const q = (value: string) => `'${value.replace(/'/g, "''")}'`
+  const exe = path.join(options.dest, 'Work Nag.exe')
   return [
-    '@echo off',
-    'setlocal',
-    'set /a n=0',
-    'ping -n 2 127.0.0.1 >nul',
-    'taskkill /F /IM "Work Nag.exe" >nul 2>&1',
-    ':wait',
-    'tasklist /FI "IMAGENAME eq Work Nag.exe" | find /I "Work Nag.exe" >nul',
-    'if errorlevel 1 goto copy',
-    'set /a n+=1',
-    'if %n% GEQ 20 goto copy',
-    'ping -n 2 127.0.0.1 >nul',
-    'goto wait',
-    ':copy',
-    `robocopy "${staging}" "${dest}" /E /R:2 /W:1 /NFL /NDL /NJH /NJS`,
-    `start "" "${exe}"`,
-    `rmdir /s /q "${staging}"`,
-    'del "%~f0"',
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    'Start-Sleep -Seconds 1',
+    "Get-Process | Where-Object { $_.ProcessName -eq 'Work Nag' } | Stop-Process -Force",
+    'Start-Sleep -Seconds 2',
+    `robocopy ${q(options.staging)} ${q(options.dest)} /E /R:2 /W:1 /NFL /NDL /NJH /NJS | Out-Null`,
+    `Start-Process -FilePath ${q(exe)}`,
+    `Remove-Item -LiteralPath ${q(options.staging)} -Recurse -Force`,
+    `Remove-Item -LiteralPath ${q(options.lock)} -Force`,
+    'Remove-Item -LiteralPath $PSCommandPath -Force',
     '',
   ].join('\r\n')
 }

@@ -179,6 +179,12 @@ export async function installUpdateIfReady(quit: () => void): Promise<UpdateChec
     }
     if (process.env.WORK_NAG_UPDATE_DRY === '1') return { action: 'current', detail: `dry run, would install ${found.remote.id}` }
 
+    const lock = path.join(os.tmpdir(), 'work-nag-updating')
+    if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs < 3 * 60_000) {
+      return { action: 'waiting', detail: 'An update is already being installed.' }
+    }
+    fs.writeFileSync(lock, String(Date.now()))
+
     const staging = path.join(os.tmpdir(), 'work-nag-update')
     const zip = path.join(os.tmpdir(), 'WorkNag-update.zip')
     fs.rmSync(staging, { recursive: true, force: true })
@@ -196,13 +202,13 @@ export async function installUpdateIfReady(quit: () => void): Promise<UpdateChec
     if (!fs.existsSync(path.join(staging, 'Work Nag.exe'))) throw new Error('the update zip has no Work Nag.exe')
 
     const dest = path.dirname(process.execPath)
-    const script = path.join(os.tmpdir(), 'work-nag-apply-update.cmd')
-    fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest }))
-    const apply = spawn(systemExe('cmd.exe'), ['/d', '/c', `start "" /min "${script}"`], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    })
+    const script = path.join(os.tmpdir(), 'work-nag-apply-update.ps1')
+    fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest, lock }))
+    const apply = spawn(
+      systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
+      ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script],
+      { detached: true, stdio: 'ignore', windowsHide: true },
+    )
     apply.unref()
     note(`installing ${found.remote.id} over ${dest}`)
     setTimeout(quit, 400)

@@ -39,12 +39,17 @@ describe('finding a published build', () => {
 })
 
 describe('the swap script', () => {
-  it('waits for this process, then copies and restarts', () => {
-    const script = updaterScript({ pid: 4242, staging: 'C:\\Temp\\stage', dest: 'C:\\Users\\me\\AppData\\Local\\WorkNag' })
-    expect(script).toContain('taskkill /F /IM "Work Nag.exe"')
-    expect(script).toContain('IMAGENAME eq Work Nag.exe')
-    expect(script).toContain('robocopy "C:\\Temp\\stage" "C:\\Users\\me\\AppData\\Local\\WorkNag"')
+  it('copies and restarts without opening a command window', () => {
+    const script = updaterScript({
+      pid: 4242,
+      staging: 'C:\\Temp\\stage',
+      dest: 'C:\\Users\\me\\AppData\\Local\\WorkNag',
+      lock: 'C:\\Temp\\work-nag-updating',
+    })
+    expect(script).toContain("ProcessName -eq 'Work Nag'")
+    expect(script).toContain("robocopy 'C:\\Temp\\stage' 'C:\\Users\\me\\AppData\\Local\\WorkNag'")
     expect(script).toContain('Work Nag.exe')
-    expect(script.endsWith('\r\n') || script.includes('\r\n')).toBe(true)
+    expect(script).toContain('work-nag-updating')
+    expect(script).not.toContain('cmd')
   })
 })
