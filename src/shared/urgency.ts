@@ -783,7 +783,9 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
         ),
       })
     case 'make-today':
-      return makeToday(state, action.id, now)
+      return setKind(state, action.id, 'today', now)
+    case 'set-kind':
+      return setKind(state, action.id, action.kind, now)
     case 'ack-morning':
       return { ...state, lastMorningAckDate: dayKey(now) }
     case 'toggle-mute':
@@ -934,26 +936,59 @@ function deleteItem(state: PersistedState, id: string, now: Date): PersistedStat
   return next
 }
 
-function makeToday(state: PersistedState, id: string, now: Date): PersistedState {
+/** The first usable instant on the item, or a fallback the new kind can live with. */
+function carryInstant(item: Item, fallback: Date): string {
+  for (const iso of [item.dueAt, item.cutoff, item.targetDate]) {
+    if (!iso) continue
+    const when = new Date(iso)
+    if (Number.isFinite(when.getTime())) return when.toISOString()
+  }
+  return fallback.toISOString()
+}
+
+function setKind(state: PersistedState, id: string, kind: Kind, now: Date): PersistedState {
   const item = state.items.find((entry) => entry.id === id && !entry.doneAt)
-  if (!item) return state
-  let next = maybeClearPrune({
-    ...state,
-    items: state.items.map((entry) =>
-      entry.id === id
-        ? {
-            ...entry,
-            kind: 'today' as const,
-            sectionRank: sectionRankOnTop(state.items, 'today'),
-            cutoff: defaultTodayCutoff(now).toISOString(),
-            keptAt: undefined,
-            dueAt: undefined,
-            consequence: undefined,
-            targetDate: undefined,
-          }
-        : entry,
+  if (!item || item.kind === kind) return state
+  const nextItem: Item = {
+    ...item,
+    kind,
+    sectionRank: sectionRankOnTop(state.items, kind),
+    keptAt: kind === 'loose' ? item.keptAt : undefined,
+  }
+  if (kind === 'today') {
+    nextItem.cutoff = defaultTodayCutoff(now).toISOString()
+    nextItem.dueAt = undefined
+    nextItem.consequence = undefined
+    nextItem.targetDate = undefined
+  } else if (kind === 'short-fuse') {
+    nextItem.dueAt = carryInstant(item, endOfWorkday(addDays(now, 1)))
+    nextItem.cutoff = undefined
+    nextItem.targetDate = undefined
+  } else if (kind === 'objective') {
+    const due = item.dueAt ? new Date(item.dueAt) : undefined
+    const target =
+      item.targetDate ??
+      (due && calendarDaysFrom(now, due) >= 1 ? endOfWorkday(due).toISOString() : undefined) ??
+      endOfWorkday(addDays(now, 14)).toISOString()
+    nextItem.targetDate = target
+    nextItem.cutoff = undefined
+    nextItem.dueAt = undefined
+    nextItem.consequence = undefined
+  } else {
+    nextItem.cutoff = undefined
+    nextItem.dueAt = undefined
+    nextItem.consequence = undefined
+    nextItem.targetDate = undefined
+  }
+  let next = maybeClearPrune(
+    clearItemPending(
+      {
+        ...state,
+        items: state.items.map((entry) => (entry.id === id ? nextItem : entry)),
+      },
+      id,
     ),
-  })
+  )
   if (item.kind !== 'loose') return next
   next = bumpLedger(next, now, { cutLoose: 1 })
   return looseCutFlash(state, next, now)

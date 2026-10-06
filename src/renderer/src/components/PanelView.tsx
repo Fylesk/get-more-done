@@ -146,18 +146,20 @@ function RowAction({
   label,
   onClick,
   active,
+  className,
 }: {
   icon: LucideIcon
   label: string
   onClick: () => void
   active?: boolean
+  className?: string
 }) {
   return (
     <Button
       type="button"
       size="icon"
       variant="ghost"
-      className={cn('h-7 w-7 text-paper/55', active && 'bg-paper/10 text-paper')}
+      className={cn('h-7 w-7 text-paper/55', active && 'bg-paper/10 text-paper', className)}
       title={label}
       aria-label={label}
       onClick={(event) => {
@@ -167,6 +169,27 @@ function RowAction({
     >
       <Icon size={15} strokeWidth={2.25} />
     </Button>
+  )
+}
+
+function KindPicker({ current, onPick }: { current: Kind; onPick: (kind: Kind) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1 pb-2 pl-[3.25rem] pr-1.5" role="group" aria-label="Category">
+      {KINDS.map((kind) => (
+        <Button
+          key={kind}
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-pressed={kind === current}
+          className={cn('h-7 gap-1.5', kind === current ? 'border-signal bg-signal/15 text-paper hover:border-signal' : 'text-paper/65')}
+          onClick={() => onPick(kind)}
+        >
+          <KindIcon kind={kind} size={13} strokeWidth={2.25} className={kind === current ? 'text-signal' : undefined} />
+          {KIND_LABEL[kind]}
+        </Button>
+      ))}
+    </div>
   )
 }
 
@@ -236,6 +259,7 @@ export function PanelView({
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
   const [assignFor, setAssignFor] = useState<string | null>(null)
+  const [kindFor, setKindFor] = useState<string | null>(null)
   const [cutoffFor, setCutoffFor] = useState<string | null>(null)
   const [exiting, setExiting] = useState<Record<string, ExitKind>>({})
   const exitingRef = useRef<Record<string, ExitKind>>({})
@@ -375,8 +399,18 @@ export function PanelView({
         event.preventDefault()
         onAct({ type: 'toggle-mute' })
       } else if (KIND_BY_KEY[Number(event.key) - 1] && !event.altKey && !snoozeFor) {
-        setKind(KIND_BY_KEY[Number(event.key) - 1])
+        const nextKind = KIND_BY_KEY[Number(event.key) - 1]
+        if (kindFor) {
+          event.preventDefault()
+          onAct({ type: 'set-kind', id: kindFor, kind: nextKind })
+          setKindFor(null)
+          return
+        }
+        setKind(nextKind)
         inputRef.current?.focus()
+      } else if (event.key === 'Delete' && selectedId && view !== 'done' && view !== 'recurring') {
+        event.preventDefault()
+        queueExit(selectedId, 'cut', { type: 'delete', id: selectedId })
       } else if (event.key === 'n') {
         inputRef.current?.focus()
       } else if (
@@ -417,7 +451,7 @@ export function PanelView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [answerDone, collapsible, flat, nudge, now, onAct, queueExit, reorder, selectedId, snoozeFor, view])
+  }, [answerDone, collapsible, flat, kindFor, nudge, now, onAct, queueExit, reorder, selectedId, snoozeFor, view])
 
   function renderItem(item: Item, index: number) {
     const selected = item.id === selectedId
@@ -569,8 +603,30 @@ export function PanelView({
               icon={UserRoundPlus}
               label="Assign to someone"
               active={assignFor === item.id}
-              onClick={() => setAssignFor(assignFor === item.id ? null : item.id)}
+              onClick={() => {
+                setSnoozeFor(null)
+                setKindFor(null)
+                setAssignFor(assignFor === item.id ? null : item.id)
+              }}
             />
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className={cn('no-drag h-7 w-7 text-paper/55', kindFor === item.id && 'bg-paper/10 text-paper')}
+              title="Change category"
+              aria-label="Change category"
+              aria-expanded={kindFor === item.id}
+              onClick={(event) => {
+                event.stopPropagation()
+                setSelectedId(item.id)
+                setSnoozeFor(null)
+                setAssignFor(null)
+                setKindFor(kindFor === item.id ? null : item.id)
+              }}
+            >
+              <KindIcon kind={item.kind} size={15} strokeWidth={2.25} />
+            </Button>
             {item.kind === 'objective' && item.nextStep && (
               <RowAction icon={ArrowUpToLine} label="Put the next step on Today" onClick={() => landStep(item.id)} />
             )}
@@ -581,7 +637,17 @@ export function PanelView({
               icon={Clock}
               label="Snooze (s)"
               active={snoozeFor === item.id}
-              onClick={() => setSnoozeFor(snoozeFor === item.id ? null : item.id)}
+              onClick={() => {
+                setAssignFor(null)
+                setKindFor(null)
+                setSnoozeFor(snoozeFor === item.id ? null : item.id)
+              }}
+            />
+            <RowAction
+              icon={Trash2}
+              label="Delete"
+              className="hover:text-signal"
+              onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}
             />
           </div>
         </div>
@@ -614,6 +680,16 @@ export function PanelView({
           </div>
         )}
 
+        {kindFor === item.id && (
+          <KindPicker
+            current={item.kind}
+            onPick={(kind) => {
+              setKindFor(null)
+              if (kind !== item.kind) onAct({ type: 'set-kind', id: item.id, kind })
+            }}
+          />
+        )}
+
         {snoozeFor === item.id && (
           <div className="flex flex-wrap items-center gap-1 pb-2 pl-[3.25rem] pr-1.5">
             {choices.map((choice, index) => (
@@ -632,17 +708,6 @@ export function PanelView({
                 {choice.label}
               </Button>
             ))}
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7 text-paper/55 hover:text-signal"
-              title="Delete"
-              aria-label="Delete"
-              onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}
-            >
-              <Trash2 size={14} strokeWidth={2.25} />
-            </Button>
           </div>
         )}
         </>
@@ -689,10 +754,45 @@ export function PanelView({
             icon={MessageCircle}
             label={due ? 'Followed up — set the next reminder' : 'Change follow-up time'}
             active={assignFor === item.id}
-            onClick={() => setAssignFor(assignFor === item.id ? null : item.id)}
+            onClick={() => {
+              setKindFor(null)
+              setAssignFor(assignFor === item.id ? null : item.id)
+            }}
           />
           <RowAction icon={RotateCcw} label="Back to me" onClick={() => onAct({ type: 'unassign', id: item.id })} />
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className={cn('h-7 w-7 text-paper/55', kindFor === item.id && 'bg-paper/10 text-paper')}
+            title="Change category"
+            aria-label="Change category"
+            aria-expanded={kindFor === item.id}
+            onClick={() => {
+              setAssignFor(null)
+              setKindFor(kindFor === item.id ? null : item.id)
+            }}
+          >
+            <KindIcon kind={item.kind} size={15} strokeWidth={2.25} />
+          </Button>
+          <RowAction
+            icon={Trash2}
+            label="Delete"
+            className="hover:text-signal"
+            onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}
+          />
         </div>
+        {kindFor === item.id && (
+          <div className="pl-1">
+            <KindPicker
+              current={item.kind}
+              onPick={(kind) => {
+                setKindFor(null)
+                if (kind !== item.kind) onAct({ type: 'set-kind', id: item.id, kind })
+              }}
+            />
+          </div>
+        )}
         {assignFor === item.id && (
           <div className="mt-2">
             <FollowUpPicker
@@ -931,7 +1031,7 @@ export function PanelView({
             ? 'd done · r roll · 1–4 snooze'
             : morning
               ? "Look once, then I've seen it"
-              : `${HOTKEY_LABEL} · drag to sort · [ ] tabs · x done · s snooze`}
+              : `${HOTKEY_LABEL} · drag to sort · [ ] tabs · x done · del delete · s snooze`}
         </span>
         <span className="flex shrink-0 items-center gap-2">
           {debug && <span className="text-signal">DEBUG</span>}

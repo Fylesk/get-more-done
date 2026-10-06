@@ -242,6 +242,8 @@ export type DataAction =
   | { type: 'toggle-recurring'; id: string }
   | { type: 'delete-recurring'; id: string }
   | { type: 'set-cutoff'; id: string; at: string }
+  /** Move an open task to another kind. Dates that the new kind needs are filled in. */
+  | { type: 'set-kind'; id: string; kind: Kind }
 
 export type Action =
   | DataAction

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, dayKey, endOfWorkday } from './time'
+import { addDays, dayKey, defaultTodayCutoff, endOfWorkday } from './time'
 import type { Item, PersistedState } from './types'
 import {
   applyAction,
@@ -744,5 +744,48 @@ describe('day ledger', () => {
     expect(spawned.dayLedger?.stepsOnToday).toBe(1)
     expect(spawned.flash?.text).toBe('Next piece is on Today.')
     expect(spawned.items.some((item) => item.kind === 'today' && item.text === 'Draft the risks')).toBe(true)
+  })
+
+  it('moves a task to another kind and fills the date that kind needs', () => {
+    const now = at(2026, 10, 7, 11, 0)
+    const today = todayItem(now, at(2026, 10, 7, 16, 30))
+    const loose = applyAction(state([today]), { type: 'set-kind', id: 'today', kind: 'loose' }, now)
+    expect(loose.items[0].kind).toBe('loose')
+    expect(loose.items[0].cutoff).toBeUndefined()
+    expect(loose.dayLedger?.cutLoose).toBeUndefined()
+
+    const fuse = applyAction(state([today]), { type: 'set-kind', id: 'today', kind: 'short-fuse' }, now)
+    expect(fuse.items[0].kind).toBe('short-fuse')
+    expect(fuse.items[0].dueAt).toBe(today.cutoff)
+    expect(fuse.items[0].cutoff).toBeUndefined()
+
+    const objective = createItem({
+      kind: 'objective',
+      text: 'Ship it',
+      now,
+      targetDate: at(2026, 10, 21, 18).toISOString(),
+      nextStep: 'Write the note',
+      id: 'obj',
+      sectionRank: 4,
+    })
+    const back = applyAction(state([objective, today]), { type: 'set-kind', id: 'obj', kind: 'today' }, now)
+    const moved = back.items.find((item) => item.id === 'obj')
+    expect(moved?.kind).toBe('today')
+    expect(moved?.cutoff).toBe(defaultTodayCutoff(now).toISOString())
+    expect(moved?.targetDate).toBeUndefined()
+    expect(moved?.sectionRank).toBeLessThan(today.sectionRank)
+    expect(applyAction(state([today]), { type: 'set-kind', id: 'today', kind: 'today' }, now).items[0]).toEqual(today)
+
+    const done = applyAction(state([{ ...today, doneAt: now.toISOString() }]), { type: 'set-kind', id: 'today', kind: 'loose' }, now)
+    expect(done.items[0].kind).toBe('today')
+  })
+
+  it('counts a loose task as cut when it leaves the pile', () => {
+    const now = at(2026, 10, 7, 16, 0)
+    const item = createItem({ kind: 'loose', text: 'Batteries', now, id: 'old' })
+    const next = applyAction(state([item]), { type: 'set-kind', id: 'old', kind: 'objective' }, now)
+    expect(next.items[0].kind).toBe('objective')
+    expect(next.items[0].targetDate).toBe(endOfWorkday(addDays(now, 14)).toISOString())
+    expect(next.dayLedger?.cutLoose).toBe(1)
   })
 })
