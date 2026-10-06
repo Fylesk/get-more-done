@@ -427,12 +427,7 @@ function rebuildTray(): void {
     {
       label: 'Check for an update',
       click: () => {
-        void installUpdateIfReady(quitForUpdate).then((result) => {
-          if (result.action === 'current' && Notification.isSupported()) {
-            new Notification({ title: 'Work Nag', body: 'This is the latest build.' }).show()
-          }
-          if (result.action === 'waiting') console.log('update waiting', result.detail)
-        })
+        void installUpdateIfReady(quitForUpdate).then((result) => reportUpdate(result, true))
       },
     },
     {
@@ -645,7 +640,21 @@ app.on('window-all-closed', () => {
 
 function quitForUpdate(): void {
   quitting = true
+  app.releaseSingleInstanceLock?.()
   app.quit()
+}
+
+function reportUpdate(result: { action: string; detail?: string }, manual: boolean): void {
+  const body =
+    result.action === 'updated'
+      ? `Installing ${result.detail}. Work Nag will reopen.`
+      : result.action === 'current'
+        ? `Already running ${result.detail}.`
+        : result.action === 'waiting'
+          ? (result.detail ?? 'The update is still syncing.')
+          : (result.detail ?? 'No update folder found.')
+  if (!manual && result.action !== 'updated') return
+  if (Notification.isSupported()) new Notification({ title: 'Work Nag', body }).show()
 }
 
 if (gotLock) app.whenReady().then(async () => {
@@ -696,7 +705,7 @@ if (gotLock) app.whenReady().then(async () => {
       setInterval(tick, debug ? 3_000 : 20_000)
       void pollDevices()
       setInterval(() => void pollDevices(), 4_000)
-      const later = () => void installUpdateIfReady(quitForUpdate)
+      const later = () => void installUpdateIfReady(quitForUpdate).then((result) => reportUpdate(result, false))
       setTimeout(later, 20_000)
       setInterval(later, 10 * 60_000)
     })()

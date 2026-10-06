@@ -48,4 +48,22 @@ describe('installing a published build', () => {
     })
     expect(result).toEqual({ action: 'current', detail: 'dry run, would install brand-new' })
   })
+
+  it('treats split parts as one zip', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nag-update-'))
+    const pieces = [Buffer.from('one'), Buffer.from('two'), Buffer.from('three')]
+    const sha = createHash('sha256')
+    pieces.forEach((piece, index) => {
+      sha.update(piece)
+      fs.writeFileSync(path.join(dir, `WorkNag.zip.${index}`), piece)
+    })
+    fs.writeFileSync(path.join(dir, BUILD_FILE), `split-build\n${sha.digest('hex')}\n`)
+    process.env.WORK_NAG_SELF_UPDATE = '1'
+    process.env.WORK_NAG_UPDATE_DIR = dir
+    process.env.WORK_NAG_UPDATE_DRY = '1'
+    const result = await installUpdateIfReady(() => {
+      throw new Error('should not quit')
+    })
+    expect(result.detail).toBe('dry run, would install split-build')
+  })
 })

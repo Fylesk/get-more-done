@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { BUILD_FILE, contiguousParts, parseBuildFile, shouldUpdate, updaterScript, updateDirs, type RemoteBuild } from '../shared/self-update'
+import { pipeline } from 'node:stream/promises'
+import { BUILD_FILE, contiguousParts, parseBuildFile, shouldUpdate, updaterScript, type RemoteBuild } from '../shared/self-update'
 
 export interface UpdateCheck {
   action: 'updated' | 'current' | 'waiting' | 'skipped'
@@ -28,18 +29,65 @@ function localBuildId(): string | null {
   return null
 }
 
-function publishedDirs(): string[] {
-  const override = process.env.WORK_NAG_UPDATE_DIR
-  if (override) return [override]
-  const home = process.env.USERPROFILE || os.homedir()
-  const root = path.join(home, 'AppData', 'Local', 'Cursor', 'AgentStores', 'cursor_agent_stores')
+function systemExe(name: string): string {
+  const root = process.env.SystemRoot || 'C:\\Windows'
+  return path.join(root, 'System32', name)
+}
+
+function note(line: string): void {
+  const text = `${new Date().toISOString()} ${line}\n`
+  console.log(line)
+  try {
+    fs.appendFileSync(path.join(os.tmpdir(), 'work-nag-update.log'), text)
+  } catch {
+    // The update can still proceed if the log cannot be written.
+  }
+}
+
+function isUpdateDir(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).some((name) => name === BUILD_FILE || name.startsWith('WorkNag.zip.'))
+  } catch {
+    return false
+  }
+}
+
+function walkForUpdates(root: string, depth: number, found: string[]): void {
+  if (depth > 6 || found.length > 8) return
   let names: string[] = []
   try {
     names = fs.readdirSync(root)
   } catch {
-    return []
+    return
   }
-  return updateDirs(home, names).filter((dir) => fs.existsSync(path.join(dir, BUILD_FILE)))
+  if (isUpdateDir(root)) {
+    found.push(root)
+    return
+  }
+  for (const name of names) {
+    if (name === 'node_modules' || name === '.git') continue
+    const child = path.join(root, name)
+    try {
+      if (fs.statSync(child).isDirectory()) walkForUpdates(child, depth + 1, found)
+    } catch {
+      // Skip entries that disappear while the store is syncing.
+    }
+  }
+}
+
+function publishedDirs(): string[] {
+  const override = process.env.WORK_NAG_UPDATE_DIR
+  if (override) return [override]
+  const home = process.env.USERPROFILE || os.homedir()
+  const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+  const roaming = process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+  const roots = [
+    path.join(local, 'Cursor', 'AgentStores'),
+    path.join(roaming, 'Cursor', 'AgentStores'),
+  ]
+  const found: string[] = []
+  for (const root of roots) walkForUpdates(root, 0, found)
+  return found
 }
 
 function newest(dirs: string[]): string | null {
@@ -62,43 +110,21 @@ function newest(dirs: string[]): string | null {
 }
 
 function hashParts(files: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    let index = 0
-    const next = () => {
-      if (index >= files.length) {
-        resolve(hash.digest('hex'))
-        return
-      }
-      const stream = fs.createReadStream(files[index])
-      index += 1
+  const hash = createHash('sha256')
+  const read = (file: string) =>
+    new Promise<void>((resolve, reject) => {
+      const stream = fs.createReadStream(file)
       stream.on('data', (chunk) => hash.update(chunk))
       stream.on('error', reject)
-      stream.on('end', next)
-    }
-    next()
-  })
+      stream.on('end', () => resolve())
+    })
+  return files.reduce((chain, file) => chain.then(() => read(file)), Promise.resolve()).then(() => hash.digest('hex'))
 }
 
-function joinParts(files: string[], dest: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(dest)
-    let index = 0
-    const next = () => {
-      if (index >= files.length) {
-        out.end()
-        return
-      }
-      const stream = fs.createReadStream(files[index])
-      index += 1
-      stream.on('error', reject)
-      stream.on('end', next)
-      stream.pipe(out, { end: false })
-    }
-    out.on('finish', () => resolve())
-    out.on('error', reject)
-    next()
-  })
+async function joinParts(files: string[], dest: string): Promise<void> {
+  const out = fs.createWriteStream(dest)
+  for (const file of files) await pipeline(fs.createReadStream(file), out, { end: false })
+  await new Promise<void>((resolve, reject) => out.end((error: Error | null | undefined) => (error ? reject(error) : resolve())))
 }
 
 function readRemote(dir: string): { remote: RemoteBuild; parts: string[] } | null {
@@ -127,39 +153,63 @@ function readRemote(dir: string): { remote: RemoteBuild; parts: string[] } | nul
  * folder is still syncing, so this waits for the next check.
  */
 export async function installUpdateIfReady(quit: () => void): Promise<UpdateCheck> {
-  if (!enabled()) return { action: 'skipped' }
-  const dir = newest(publishedDirs())
-  if (!dir) return { action: 'skipped', detail: 'no published build' }
-  const found = readRemote(dir)
-  if (!found) return { action: 'waiting', detail: 'build file or parts are incomplete' }
-  if (!shouldUpdate(localBuildId(), found.remote)) return { action: 'current', detail: found.remote.id }
+  try {
+    if (!enabled()) return { action: 'skipped', detail: 'updates run in the Windows app' }
+    const dirs = publishedDirs()
+    const dir = newest(dirs)
+    if (!dir) {
+      note('no Work Nag update folder under Cursor AgentStores')
+      return { action: 'skipped', detail: 'No update folder in Cursor AgentStores yet.' }
+    }
+    const found = readRemote(dir)
+    if (!found) {
+      note(`update folder incomplete: ${dir}`)
+      return { action: 'waiting', detail: 'The update is still syncing.' }
+    }
+    const local = localBuildId()
+    if (!shouldUpdate(local, found.remote)) {
+      note(`already running ${local}`)
+      return { action: 'current', detail: local ?? found.remote.id }
+    }
 
-  const actual = await hashParts(found.parts)
-  if (actual !== found.remote.sha256) return { action: 'waiting', detail: 'parts do not match the published hash yet' }
-  if (process.env.WORK_NAG_UPDATE_DRY === '1') return { action: 'current', detail: `dry run, would install ${found.remote.id}` }
+    const actual = await hashParts(found.parts)
+    if (actual !== found.remote.sha256) {
+      note(`hash not ready, have ${actual.slice(0, 12)} want ${found.remote.sha256.slice(0, 12)}`)
+      return { action: 'waiting', detail: 'The update is still syncing.' }
+    }
+    if (process.env.WORK_NAG_UPDATE_DRY === '1') return { action: 'current', detail: `dry run, would install ${found.remote.id}` }
 
-  const staging = path.join(os.tmpdir(), 'work-nag-update')
-  const zip = path.join(os.tmpdir(), 'WorkNag-update.zip')
-  fs.rmSync(staging, { recursive: true, force: true })
-  fs.mkdirSync(staging, { recursive: true })
-  await joinParts(found.parts, zip)
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`],
-      { windowsHide: true },
-    )
-    child.on('error', reject)
-    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`expand failed (${code})`))))
-  })
-  if (!fs.existsSync(path.join(staging, 'Work Nag.exe'))) throw new Error('the update zip has no Work Nag.exe')
+    const staging = path.join(os.tmpdir(), 'work-nag-update')
+    const zip = path.join(os.tmpdir(), 'WorkNag-update.zip')
+    fs.rmSync(staging, { recursive: true, force: true })
+    fs.mkdirSync(staging, { recursive: true })
+    await joinParts(found.parts, zip)
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
+        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`],
+        { windowsHide: true },
+      )
+      child.on('error', reject)
+      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`Expand-Archive failed (${code})`))))
+    })
+    if (!fs.existsSync(path.join(staging, 'Work Nag.exe'))) throw new Error('the update zip has no Work Nag.exe')
 
-  const dest = path.dirname(process.execPath)
-  const script = path.join(os.tmpdir(), 'work-nag-apply-update.cmd')
-  fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest }))
-  const apply = spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true })
-  apply.unref()
-  console.log(`update ${found.remote.id} staged, restarting`)
-  quit()
-  return { action: 'updated', detail: found.remote.id }
+    const dest = path.dirname(process.execPath)
+    const script = path.join(os.tmpdir(), 'work-nag-apply-update.cmd')
+    fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest }))
+    const apply = spawn(systemExe('cmd.exe'), ['/d', '/c', `start "" /min "${script}"`], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    apply.unref()
+    note(`installing ${found.remote.id} over ${dest}`)
+    setTimeout(quit, 400)
+    return { action: 'updated', detail: found.remote.id }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Update failed.'
+    note(`update failed: ${message}`)
+    return { action: 'waiting', detail: message }
+  }
 }
