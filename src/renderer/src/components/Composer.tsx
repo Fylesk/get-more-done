@@ -1,8 +1,13 @@
 import { useMemo, useState, type RefObject } from 'react'
 import type { Kind } from '@shared/types'
 import { addDays, dateInputValue, defaultTodayCutoff, endOfWorkday, fromDateAndTime, timeInputValue } from '@shared/time'
+import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { KindIcon } from '@/components/KindIcon'
+import { cn } from '@/lib/utils'
+
+const FIELD = 'rounded-md border border-paper/20 bg-paper/[0.04] px-2 py-1 text-paper outline-none focus:border-signal'
 
 const KINDS: { id: Kind; label: string }[] = [
   { id: 'today', label: 'Today' },
@@ -86,7 +91,7 @@ export function Composer({
 
   return (
     <form
-      className="no-drag flex flex-col gap-2 border-t border-paper/15 px-3 py-3"
+      className="no-drag flex flex-col gap-2 border-t border-paper/10 px-3 py-3"
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -106,11 +111,16 @@ export function Composer({
             key={item.id}
             type="button"
             size="sm"
-            variant={item.id === kind ? 'default' : 'outline'}
+            variant="outline"
             aria-pressed={item.id === kind}
+            title={`${item.label} (${index + 1})`}
+            className={cn(
+              'h-8 gap-1.5 px-2',
+              item.id === kind ? 'border-signal bg-signal/15 text-paper hover:border-signal' : 'text-paper/65',
+            )}
             onClick={() => onKind(item.id)}
           >
-            <span className="font-mono text-[10px] opacity-70">{index + 1}</span>
+            <KindIcon kind={item.id} size={14} strokeWidth={2.25} className={item.id === kind ? 'text-signal' : undefined} />
             {item.label}
           </Button>
         ))}
@@ -118,7 +128,7 @@ export function Composer({
       {kind === 'today' && (
         <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
           Cutoff
-          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="border border-paper/25 bg-transparent px-2 py-1 text-paper" />
+          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={FIELD} />
         </label>
       )}
       {kind === 'short-fuse' && (
@@ -126,8 +136,8 @@ export function Composer({
           <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
             Due
             <span className="flex gap-1">
-              <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className="border border-paper/25 bg-transparent px-2 py-1 text-paper" />
-              <input type="time" value={dueTime} onChange={(event) => setDueTime(event.target.value)} className="border border-paper/25 bg-transparent px-2 py-1 text-paper" />
+              <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className={FIELD} />
+              <input type="time" value={dueTime} onChange={(event) => setDueTime(event.target.value)} className={FIELD} />
             </span>
           </label>
           <Input
@@ -143,7 +153,7 @@ export function Composer({
         <div className="flex flex-col gap-2">
           <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
             Target
-            <input type="date" value={target} onChange={(event) => setTarget(event.target.value)} className="border border-paper/25 bg-transparent px-2 py-1 text-paper" />
+            <input type="date" value={target} onChange={(event) => setTarget(event.target.value)} className={FIELD} />
           </label>
           <Input
             value={nextStep}
@@ -155,7 +165,10 @@ export function Composer({
         </div>
       )}
       {error && <p className="text-sm text-signal">{error}</p>}
-      <Button type="submit">Add {KINDS[kindIndex]?.label.toLowerCase()}</Button>
+      <Button type="submit" className="gap-1.5">
+        <Plus size={16} strokeWidth={2.5} />
+        Add {KINDS[kindIndex]?.label.toLowerCase()}
+      </Button>
     </form>
   )
 }

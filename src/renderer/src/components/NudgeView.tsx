@@ -3,8 +3,23 @@ import { cn } from '@/lib/utils'
 import type { NudgePresentation, SnoozeChoice } from '@shared/types'
 import { snoozeOptions } from '@shared/urgency'
 import type { RuleOptions } from '@shared/types'
+import { ArrowUpToLine, BellRing, CalendarClock, Check, Clock, Pin, Save, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { KindIcon } from '@/components/KindIcon'
+
+function Key({ children, tone = 'paper' }: { children: string; tone?: 'paper' | 'ink' }) {
+  return (
+    <span
+      className={cn(
+        'flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[10px]',
+        tone === 'ink' ? 'bg-ink/15 text-ink/80' : 'bg-paper/10 text-paper/60',
+      )}
+    >
+      {children}
+    </span>
+  )
+}
 
 const KEYS: Record<SnoozeChoice, string> = {
   '10m': '1',
@@ -58,10 +73,21 @@ export function NudgeView({
 
   return (
     <div className={`no-drag flex h-full flex-col px-4 py-3 ${shaking ? 'shake' : ''}`}>
-      <p className={`font-mono text-[12px] tracking-[0.18em] ${shaking ? 'text-signal' : 'text-paper/60'}`}>
+      <p
+        className={cn(
+          'flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[11px] font-medium tracking-[0.14em]',
+          shaking ? 'bg-signal text-ink' : 'bg-paper/10 text-paper/70',
+        )}
+      >
+        {shaking ? <BellRing size={13} strokeWidth={2.5} aria-hidden /> : <Clock size={13} strokeWidth={2.5} aria-hidden />}
         {shaking ? 'NUDGE' : 'TAP'}
       </p>
-      {nudge.item && <h2 className="mt-2 text-[22px] font-semibold leading-tight">{nudge.item.text}</h2>}
+      {nudge.item && (
+        <h2 className="mt-3 flex items-start gap-2 text-[22px] font-semibold leading-tight">
+          <KindIcon kind={nudge.item.kind} size={20} strokeWidth={2.25} className="mt-1 text-signal" />
+          {nudge.item.text}
+        </h2>
+      )}
       {nudge.item && nudge.item.rolledDays > 0 && (
         <p className="mt-1 font-mono text-[12px] text-signal">
           Rolled {nudge.item.rolledDays} {nudge.item.rolledDays === 1 ? 'day' : 'days'}.
@@ -69,7 +95,7 @@ export function NudgeView({
       )}
       <p className="mt-3 text-[16px] leading-snug">{nudge.message.headline}</p>
       {nudge.message.detail && (
-        <p className="mt-3 border-l-4 border-signal py-1 pl-3 text-[16px] leading-snug">{nudge.message.detail}</p>
+        <p className="mt-3 rounded-lg border-l-4 border-signal bg-signal/10 py-2 pl-3 pr-2 text-[16px] leading-snug">{nudge.message.detail}</p>
       )}
       {nudge.message.snoozeLine && <p className="mt-3 font-mono text-[12px] text-signal">{nudge.message.snoozeLine}</p>}
       {nudge.ignoresMute && <p className="mt-2 text-sm text-signal">Meeting mute is on. This one does not care.</p>}
@@ -89,8 +115,12 @@ export function NudgeView({
             aria-label="Next physical piece"
             autoFocus
           />
-          <Button type="submit">Put it on Today</Button>
-          <Button type="button" variant="outline" onClick={() => onCheckIn(nudge.item!.id, step)}>
+          <Button type="submit" className="gap-1.5">
+            <ArrowUpToLine size={16} strokeWidth={2.25} />
+            Put it on Today
+          </Button>
+          <Button type="button" variant="outline" className="gap-1.5" onClick={() => onCheckIn(nudge.item!.id, step)}>
+            <Save size={16} strokeWidth={2.25} />
             Save the step
           </Button>
         </form>
@@ -102,20 +132,23 @@ export function NudgeView({
             <li
               key={item.id}
               className={cn(
-                'border border-paper/15 p-2',
+                'rounded-lg border border-paper/15 p-2',
                 rowExit[item.id] === 'cut' && 'nag-row-collapse',
                 rowExit[item.id] === 'keep' && 'nag-keep-exit',
               )}
             >
               <p className="text-sm">{item.text}</p>
               <div className="mt-2 flex gap-2">
-                <Button size="sm" onClick={() => rowAct(item.id, 'cut', () => onMakeToday(item.id))}>
+                <Button size="sm" className="gap-1.5" onClick={() => rowAct(item.id, 'cut', () => onMakeToday(item.id))}>
+                  <KindIcon kind="today" size={14} strokeWidth={2.25} />
                   Today
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => rowAct(item.id, 'cut', () => onDelete(item.id))}>
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={() => rowAct(item.id, 'cut', () => onDelete(item.id))}>
+                  <Trash2 size={14} strokeWidth={2.25} />
                   Delete
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => rowAct(item.id, 'keep', () => onKeep(item.id))}>
+                <Button size="sm" variant="ghost" className="gap-1.5" onClick={() => rowAct(item.id, 'keep', () => onKeep(item.id))}>
+                  <Pin size={14} strokeWidth={2.25} />
                   Keep
                 </Button>
               </div>
@@ -127,17 +160,23 @@ export function NudgeView({
       <div className="mt-4 flex flex-col gap-2">
         {nudge.item && nudge.reason !== 'loose-prune' && (
           <Button
-            className={cn('w-full justify-between', slamming && 'bg-paper text-ink hover:bg-paper')}
+            className={cn('h-11 w-full justify-between text-[15px]', slamming && 'bg-paper text-ink hover:bg-paper')}
             onClick={() => onDone(nudge.item!.id)}
           >
-            <span>{slamming ? 'DONE' : nudge.askNextStep ? 'Objective done' : 'Done'}</span>
-            <span className="font-mono text-xs opacity-70">d</span>
+            <span className="flex items-center gap-2">
+              <Check size={18} strokeWidth={3} />
+              {slamming ? 'DONE' : nudge.askNextStep ? 'Objective done' : 'Done'}
+            </span>
+            <Key tone="ink">d</Key>
           </Button>
         )}
         {nudge.allowRoll && nudge.item && (
           <Button variant="outline" className="w-full justify-between" onClick={() => onRoll(nudge.item!.id)}>
-            <span>Roll to tomorrow</span>
-            <span className="font-mono text-xs opacity-70">r</span>
+            <span className="flex items-center gap-2">
+              <CalendarClock size={16} strokeWidth={2.25} />
+              Roll to tomorrow
+            </span>
+            <Key>r</Key>
           </Button>
         )}
         {options.map((option) => (
@@ -151,11 +190,12 @@ export function NudgeView({
                 : onSnooze(nudge.item.id, option.choice)
             }
           >
-            <span>
+            <span className="flex items-center gap-2">
+              <Clock size={15} strokeWidth={2.25} className="text-paper/50" />
               {option.label}
-              {!debug && option.hint ? <span className="ml-2 font-mono text-[11px] text-paper/50">{option.hint}</span> : null}
+              {!debug && option.hint ? <span className="font-mono text-[11px] text-paper/45">{option.hint}</span> : null}
             </span>
-            <span className="font-mono text-xs opacity-70">{KEYS[option.choice]}</span>
+            <Key>{KEYS[option.choice]}</Key>
           </Button>
         ))}
       </div>

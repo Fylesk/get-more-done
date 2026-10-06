@@ -15,9 +15,11 @@ Urgency comes from the kind and the clock. There is no priority field.
 
 ## What you see
 
-A thin always-on-top strip shows the Today count and the first open task in your order. A short fuse on top says so in a sentence. **Done** on the strip finishes that task. **+** adds a Today line at the top (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. In the list, **↑** and **↓** (or Shift+↑ and Shift+↓) move a task. The first one is what the strip shows. The window remembers which monitor it was on and where you put it.
+A thin always-on-top strip shows the Today count and the first open task in your order. A short fuse on top says so in a sentence, and a flame means some short fuse is due inside a day. **Done** on the strip finishes that task. **+** adds a Today line at the top (`n` to start, Enter to save, Esc to cancel). Click the line, or press `Ctrl+Shift+Space`, to open the panel. In the list, the up and down chevrons (or Shift+↑ and Shift+↓) move a task. The first one is tagged "On strip". The window remembers which monitor it was on and where you put it.
 
-The strip and the panel both have `–` (minimize) and `×` (close to the tray). The panel also has `▴` to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
+The strip and the panel both have minimize and close (to the tray). The panel also has a chevron to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
+
+Each kind has one icon everywhere: a sun for Today, a flame for Short fuse, an inbox for Loose, and a target for Objective. The circle on a row marks it done. The mark is a rounded signal-red tile with an exclamation point, and the app icon is the same shape. Corners are rounded throughout to match Windows 11 windows. Icons are [Lucide](https://lucide.dev).
 
 The panel's tabs filter the list: All, Today, Fuse, Loose, Goals, and Done. Each tab shows its count. Done lists the last 7 days, and each entry has Undo.
 

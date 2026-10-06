@@ -34,9 +34,9 @@ module.exports = {
         mono: ['"IBM Plex Mono"', '"Cascadia Mono"', '"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       borderRadius: {
-        lg: '0px',
-        md: '0px',
-        sm: '0px',
+        lg: '10px',
+        md: '8px',
+        sm: '6px',
       },
     },
   },

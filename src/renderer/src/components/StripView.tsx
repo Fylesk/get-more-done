@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { BellOff, Check, CornerDownLeft, Flame, Plus, X } from 'lucide-react'
 import type { Action, StripModel } from '@shared/types'
 import { CountTick } from '@/components/CountTick'
+import { Mark } from '@/components/Mark'
 import { WindowControls } from '@/components/WindowControls'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -53,14 +55,15 @@ export function StripView({
     cancel()
   }
 
+  const ghost = alert ? 'text-ink/75 hover:bg-ink/15 hover:text-ink' : undefined
+
   return (
-    <div className={`drag flex h-full items-stretch ${alert ? 'bg-signal text-ink' : 'bg-ink text-paper'}`}>
-      <div className="flex w-3 shrink-0 items-center justify-center text-[10px] tracking-tighter text-current/40" aria-hidden>
-        ||
-      </div>
+    <div className={cn('drag flex h-full items-center gap-2 pl-3 pr-2', alert ? 'bg-signal text-ink' : 'bg-ink text-paper')}>
+      <Mark size={22} tone={alert ? 'ink' : 'signal'} />
+
       {adding ? (
         <form
-          className="no-drag flex min-w-0 flex-1 items-center gap-2 px-2"
+          className="no-drag flex min-w-0 flex-1 items-center gap-1.5"
           onSubmit={(event) => {
             event.preventDefault()
             submit()
@@ -76,72 +79,83 @@ export function StripView({
                 cancel()
               }
             }}
-            placeholder="Today. One line."
+            placeholder="New Today task"
             aria-label="New task"
-            className={cn('h-8', alert && 'border-ink/30 text-ink placeholder:text-ink/50 focus-visible:ring-ink')}
+            maxLength={180}
+            className={cn('h-9', alert && 'border-ink/30 bg-ink/10 text-ink placeholder:text-ink/50 focus-visible:border-ink')}
           />
-          <Button type="submit" size="sm" className={cn('h-8', alert && 'bg-ink text-paper hover:bg-ink/90')}>
-            Add
-          </Button>
           <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className={cn('h-8 px-2', alert && 'text-ink hover:bg-ink/15 hover:text-ink')}
-            onClick={cancel}
+            type="submit"
+            size="icon"
+            className={cn('h-9 w-9', alert && 'bg-ink text-paper hover:bg-ink/90')}
+            title="Add (Enter)"
+            aria-label="Add"
           >
-            Cancel
+            <CornerDownLeft size={16} strokeWidth={2.25} />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" className={cn('h-9 w-9', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
+            <X size={16} strokeWidth={2.25} />
           </Button>
         </form>
       ) : (
         <>
           <button
             type="button"
-            className={`no-drag flex min-w-0 flex-1 items-center gap-3 px-2 text-left ${
-              strip.hotFuse && !alert ? 'border-l-4 border-signal pl-2' : ''
-            }`}
+            className="no-drag group flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pr-2 text-left"
             onClick={onOpen}
+            title="Open the list"
           >
-            <span className="shrink-0 font-mono text-[12px] tracking-[0.14em]">
-              <CountTick token={strip.todayCount}>{strip.todayCount}</CountTick> TODAY
+            <span
+              className={cn(
+                'flex h-6 shrink-0 items-center gap-1 rounded-full px-2 font-mono text-[11px] font-medium tracking-[0.08em]',
+                alert ? 'bg-ink/15 text-ink' : 'bg-paper/10 text-paper',
+              )}
+            >
+              <CountTick token={strip.todayCount}>{strip.todayCount}</CountTick>
+              <span className="opacity-70">TODAY</span>
             </span>
-            <span className="truncate text-[14px] leading-none">{strip.line}</span>
+            {strip.hotFuse && !alert && (
+              <Flame size={14} strokeWidth={2.5} className="-ml-1 shrink-0 text-signal" aria-label="A short fuse is due inside a day" />
+            )}
+            <span className="truncate text-[14px] font-medium leading-none group-hover:underline group-hover:decoration-current/30 group-hover:underline-offset-4">
+              {strip.line}
+            </span>
             {strip.meetingMute && (
-              <span className={`shrink-0 font-mono text-[10px] tracking-[0.14em] ${alert ? 'text-ink' : 'text-signal'}`}>
-                MEETING
-              </span>
+              <BellOff size={14} strokeWidth={2.25} className={cn('shrink-0', alert ? 'text-ink' : 'text-signal')} aria-label="Meeting mute on" />
             )}
           </button>
+
           {strip.focusId && (
-            <div className="flex items-center pr-1">
-              <Button
-                type="button"
-                size="sm"
-                className={cn('no-drag h-8', alert && 'bg-ink text-paper hover:bg-ink/90')}
-                onClick={() => onAct({ type: 'done', id: strip.focusId! })}
-              >
-                Done
-              </Button>
-            </div>
-          )}
-          <div className="flex items-center pr-1">
             <Button
               type="button"
               size="sm"
-              variant="ghost"
-              className={cn('no-drag h-8 px-2 font-mono text-base', alert && 'text-ink hover:bg-ink/15 hover:text-ink')}
-              title="Add a Today task (n)"
-              aria-label="Add a task"
-              onClick={() => setAdding(true)}
+              className={cn(
+                'no-drag h-8 gap-1.5 rounded-full pl-2 pr-3 text-[13px]',
+                alert && 'bg-ink text-paper hover:bg-ink/90',
+              )}
+              title="Done (d)"
+              onClick={() => onAct({ type: 'done', id: strip.focusId! })}
             >
-              +
+              <Check size={15} strokeWidth={2.75} />
+              Done
             </Button>
-          </div>
+          )}
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className={cn('no-drag', ghost)}
+            title="Add a Today task (n)"
+            aria-label="Add a task"
+            onClick={() => setAdding(true)}
+          >
+            <Plus size={17} strokeWidth={2.25} />
+          </Button>
         </>
       )}
-      <div className="flex items-center pr-1">
-        <WindowControls onAct={onAct} canCollapse={false} expanded={false} tone={alert ? 'alert' : 'dark'} />
-      </div>
+
+      <span className={cn('h-5 w-px shrink-0', alert ? 'bg-ink/20' : 'bg-paper/15')} aria-hidden />
+      <WindowControls onAct={onAct} canCollapse={false} expanded={false} tone={alert ? 'alert' : 'dark'} />
     </div>
   )
 }

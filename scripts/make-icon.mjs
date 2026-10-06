@@ -43,18 +43,31 @@ function png(size, pixel) {
   ])
 }
 
-const ink = [22, 20, 17, 255]
-const signal = [255, 59, 31, 255]
+const ink = [22, 20, 17]
+const signal = [255, 59, 31]
+
+// Matches the in-app Mark: 24-unit grid, tile rx 6, bar 3.5 wide with round ends, dot r 2.
+function roundRect(px, py, x0, y0, x1, y1, r) {
+  const cx = Math.min(Math.max(px, x0 + r), x1 - r)
+  const cy = Math.min(Math.max(py, y0 + r), y1 - r)
+  return Math.hypot(px - cx, py - cy) - r
+}
+
+function coverage(distance, pixel) {
+  return Math.min(1, Math.max(0, 0.5 - distance / pixel))
+}
 
 const icon = png(256, (x, y, size) => {
-  const nx = (x + 0.5) / size
-  const ny = (y + 0.5) / size
-  const inBox = nx > 0.08 && nx < 0.92 && ny > 0.08 && ny < 0.92
-  if (!inBox) return [0, 0, 0, 0]
-  const bar = nx > 0.42 && nx < 0.58 && ny > 0.22 && ny < 0.62
-  const dot = Math.hypot(nx - 0.5, ny - 0.76) < 0.07
-  if (bar || dot) return signal
-  return ink
+  const unit = 24 / size
+  const px = (x + 0.5) * unit
+  const py = (y + 0.5) * unit
+  const tile = coverage(roundRect(px, py, 1, 1, 23, 23, 6), unit)
+  if (tile <= 0) return [0, 0, 0, 0]
+  const bar = coverage(roundRect(px, py, 10.25, 5, 13.75, 14.5, 1.75), unit)
+  const dot = coverage(Math.hypot(px - 12, py - 18.25) - 2, unit)
+  const glyph = Math.max(bar, dot)
+  const mix = (channel) => Math.round(signal[channel] * (1 - glyph) + ink[channel] * glyph)
+  return [mix(0), mix(1), mix(2), Math.round(tile * 255)]
 })
 
 const out = path.join(process.cwd(), 'build', 'icon.png')

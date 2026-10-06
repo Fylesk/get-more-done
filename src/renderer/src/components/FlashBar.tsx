@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
 import type { FlashNote } from '@shared/types'
 import { cn } from '@/lib/utils'
 
@@ -27,11 +28,14 @@ export function FlashBar({ flash }: { flash?: FlashNote }) {
   return (
     <div
       className={cn(
-        'no-drag w-full border-b border-paper/15 bg-ink px-3 py-1.5',
+        'no-drag mx-3 mt-2 flex items-center gap-2 rounded-lg bg-paper px-3 py-1.5 text-ink',
         leaving ? 'opacity-0 transition-opacity duration-200' : 'nag-flash-enter',
       )}
     >
-      <p className="text-sm leading-snug text-paper">{shown.text}</p>
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-signal text-ink">
+        <Check size={12} strokeWidth={3} aria-hidden />
+      </span>
+      <p className="text-sm font-medium leading-snug">{shown.text}</p>
     </div>
   )
 }
