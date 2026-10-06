@@ -70,7 +70,13 @@ export function App() {
   }
 
   if (!host.expanded) {
-    return <StripView strip={evaluation!.strip} onOpen={() => void act({ type: 'set-expanded', expanded: true })} />
+    return (
+      <StripView
+        strip={evaluation!.strip}
+        onOpen={() => void act({ type: 'set-expanded', expanded: true })}
+        onAct={(action) => void act(action)}
+      />
+    )
   }
 
   return <PanelView host={host} now={now} nudge={nudge} morning={morning} onAct={(action) => void act(action)} />

@@ -198,7 +198,30 @@ function coolingDown(item: Item, now: Date, gapMs: number): boolean {
   return now.getTime() - last < gapMs
 }
 
-function planForItem(item: Item, now: Date, opts: RuleOptions): ModalPlan | null {
+type RawPlan = Omit<ModalPlan, 'delivery'>
+
+function nudgedEarlierToday(item: Item, now: Date): boolean {
+  if (!item.lastNudgeAt || dayKey(new Date(item.lastNudgeAt)) !== dayKey(now)) return false
+  if (!item.snoozeUntil) return true
+  const until = new Date(item.snoozeUntil).getTime()
+  const last = new Date(item.lastNudgeAt).getTime()
+  return now.getTime() < until || last >= until
+}
+
+export function nudgesSoFarToday(item: Item, now: Date): number {
+  return item.nudgeDay === dayKey(now) ? item.nudgesToday : 0
+}
+
+/** Shake-level nudges arrive as ordinary pop-ups this many times a day before the full nudge. */
+export const TOASTS_BEFORE_SHAKE = 2
+
+export function deliveryFor(plan: RawPlan, item: Item | undefined, now: Date): ModalPlan['delivery'] {
+  if (!item || plan.reason === 'loose-prune') return 'modal'
+  if (plan.intensity === 'quiet') return 'toast'
+  return nudgesSoFarToday(item, now) < TOASTS_BEFORE_SHAKE ? 'toast' : 'modal'
+}
+
+function planForItem(item: Item, now: Date, opts: RuleOptions): RawPlan | null {
   if (item.doneAt || isSnoozed(item, now)) return null
 
   if (item.kind === 'short-fuse' && item.dueAt) {
@@ -255,12 +278,7 @@ function planForItem(item: Item, now: Date, opts: RuleOptions): ModalPlan | null
   if (item.kind === 'loose') {
     const age = calendarDaysFrom(new Date(item.createdAt), now)
     if (age < LOOSE_SIT_DAYS) return null
-    if (item.lastNudgeAt && dayKey(new Date(item.lastNudgeAt)) === dayKey(now)) {
-      if (!item.snoozeUntil) return null
-      const until = new Date(item.snoozeUntil).getTime()
-      const last = new Date(item.lastNudgeAt).getTime()
-      if (now.getTime() < until || last >= until) return null
-    }
+    if (nudgedEarlierToday(item, now)) return null
     return { reason: 'loose-tap', intensity: 'quiet', itemId: item.id, priority: 120 }
   }
 
@@ -272,13 +290,14 @@ function planForItem(item: Item, now: Date, opts: RuleOptions): ModalPlan | null
       if (coolingDown(item, now, gap)) return null
       return { reason: 'objective-escalated', intensity: 'shake', itemId: item.id, priority: 560 }
     }
+    if (nudgedEarlierToday(item, now)) return null
     return { reason: 'objective-weekly', intensity: 'quiet', itemId: item.id, priority: 250 }
   }
 
   return null
 }
 
-function prunePlan(state: PersistedState, now: Date): ModalPlan | null {
+function prunePlan(state: PersistedState, now: Date): RawPlan | null {
   if (loosePile(state.items).length <= LOOSE_PRUNE_AFTER) return null
   if (state.pruneSnoozeUntil && new Date(state.pruneSnoozeUntil).getTime() > now.getTime()) return null
   return { reason: 'loose-prune', intensity: 'quiet', priority: 180 }
@@ -292,7 +311,7 @@ export function evaluate(state: PersistedState, now: Date, opts: RuleOptions = {
     return { strip: buildStrip(state, now, alert), modal: null }
   }
 
-  const plans: ModalPlan[] = []
+  const plans: RawPlan[] = []
   const pruning = loosePile(state.items).length > LOOSE_PRUNE_AFTER
   for (const item of openItems(state.items)) {
     if (pruning && item.kind === 'loose') continue
@@ -303,16 +322,18 @@ export function evaluate(state: PersistedState, now: Date, opts: RuleOptions = {
   if (prune) plans.push(prune)
 
   plans.sort((a, b) => b.priority - a.priority || scorePlan(state, b, now) - scorePlan(state, a, now))
-  let best: ModalPlan | null = plans[0] ?? null
-  let alert = false
-  if (best && best.intensity === 'shake' && state.meetingMute && best.reason !== 'overdue-short-fuse') {
-    alert = true
-    best = null
+  const top = plans[0]
+  if (!top) return { strip: buildStrip(state, now, false), modal: null }
+  const item = top.itemId ? state.items.find((entry) => entry.id === top.itemId) : undefined
+  const best: ModalPlan = { ...top, delivery: deliveryFor(top, item, now) }
+  if (state.meetingMute && best.reason !== 'overdue-short-fuse') {
+    if (best.intensity === 'shake') return { strip: buildStrip(state, now, true), modal: null }
+    if (best.delivery === 'toast') return { strip: buildStrip(state, now, false), modal: null }
   }
-  return { strip: buildStrip(state, now, alert), modal: best }
+  return { strip: buildStrip(state, now, false), modal: best }
 }
 
-function scorePlan(state: PersistedState, plan: ModalPlan, now: Date): number {
+function scorePlan(state: PersistedState, plan: RawPlan, now: Date): number {
   if (!plan.itemId) return 0
   const item = state.items.find((entry) => entry.id === plan.itemId)
   return item ? urgencyScore(item, now) : 0
@@ -518,6 +539,13 @@ export function doneTodayCount(items: Item[], now: Date): number {
   return items.filter((item) => item.doneAt && dayKey(new Date(item.doneAt)) === key).length
 }
 
+export function recentlyDone(items: Item[], now: Date, days = 7): Item[] {
+  const since = addDays(now, -days).getTime()
+  return items
+    .filter((item) => item.doneAt && new Date(item.doneAt).getTime() >= since)
+    .sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''))
+}
+
 export function groupOpen(items: Item[]): Record<Kind, Item[]> {
   const open = openItems(items)
   const by = (kind: Kind) => open.filter((item) => item.kind === kind)
@@ -556,6 +584,7 @@ export function createItem(input: CreateItemInput): Item {
     ignoredCheckIns: input.ignoredCheckIns ?? 0,
     snoozeCount: 0,
     snoozesToday: 0,
+    nudgesToday: 0,
     firedSlots: [],
   }
   if (input.kind === 'today') {
@@ -581,12 +610,31 @@ export function recordNudge(state: PersistedState, plan: ModalPlan, now: Date): 
     slot: plan.slot,
     firedAt: now.toISOString(),
   }
+  const today = dayKey(now)
   const items = state.items.map((item) => {
     if (item.id !== plan.itemId) return item
     const firedSlots = plan.slot && !item.firedSlots.includes(plan.slot) ? [...item.firedSlots, plan.slot] : item.firedSlots
-    return { ...item, lastNudgeAt: now.toISOString(), firedSlots }
+    const unanswered =
+      plan.reason === 'objective-weekly' &&
+      !!item.lastNudgeAt &&
+      (!item.lastCheckInAt || item.lastNudgeAt > item.lastCheckInAt)
+    return {
+      ...item,
+      lastNudgeAt: now.toISOString(),
+      firedSlots,
+      nudgesToday: nudgesSoFarToday(item, now) + 1,
+      nudgeDay: today,
+      ignoredCheckIns: unanswered ? item.ignoredCheckIns + 1 : item.ignoredCheckIns,
+    }
   })
-  return { ...state, items, pendingNudge: pending }
+  return { ...state, items, pendingNudge: plan.delivery === 'modal' ? pending : state.pendingNudge }
+}
+
+/** A clicked pop-up opens the panel on that item without shaking it. */
+export function openFromToast(state: PersistedState, reason: NudgeReason, itemId: string, now: Date): PersistedState {
+  const item = state.items.find((entry) => entry.id === itemId && !entry.doneAt)
+  if (!item) return state
+  return { ...state, pendingNudge: { reason, intensity: 'quiet', itemId, firedAt: now.toISOString() } }
 }
 
 export function reconcile(state: PersistedState): PersistedState {
@@ -632,6 +680,11 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
         },
         action.id,
       )
+    case 'undo-done':
+      return {
+        ...state,
+        items: state.items.map((item) => (item.id === action.id ? { ...item, doneAt: undefined } : item)),
+      }
     case 'delete':
       return maybeClearPrune(clearItemPending({ ...state, items: state.items.filter((item) => item.id !== action.id) }, action.id))
     case 'snooze':
@@ -814,6 +867,8 @@ export function normalizeItem(raw: unknown): Item | null {
     snoozesToday: value.snoozesToday ?? 0,
     snoozeDay: value.snoozeDay,
     lastNudgeAt: value.lastNudgeAt,
+    nudgesToday: value.nudgesToday ?? 0,
+    nudgeDay: value.nudgeDay,
     firedSlots: Array.isArray(value.firedSlots) ? value.firedSlots.filter((slot) => typeof slot === 'string') : [],
     keptAt: value.keptAt,
     sourceObjectiveId: value.sourceObjectiveId,
@@ -834,6 +889,7 @@ export function normalizeState(raw: unknown): PersistedState {
     pruneSnoozeDay: value.pruneSnoozeDay,
     pendingNudge: value.pendingNudge,
     window: value.window,
+    shortcutsCreated: value.shortcutsCreated === true,
   }
 }
 

@@ -15,11 +15,17 @@ Urgency comes from the kind and the clock. There is no priority field.
 
 ## What you see
 
-A thin always-on-top strip shows the Today count and the single hottest item. If a short-fuse item is due within 24 hours, the strip says so in a sentence. Click the strip, or press `Ctrl+Shift+Space`, to open the panel. Closing the window does not quit. Quit is on the tray menu. The window remembers which monitor it was on and where you put it.
+A thin always-on-top strip shows the Today count and the single hottest item. If a short-fuse item is due within 24 hours, the strip says so in a sentence. Click the strip, or press `Ctrl+Shift+Space`, to open the panel. The window remembers which monitor it was on and where you put it.
+
+The strip and the panel both have `–` (minimize) and `×` (close to the tray). The panel also has `▴` to drop back to the strip. Closing never quits. Quit is on the tray menu. The tray, the hotkey, the desktop icon, and the next nudge all bring the window back.
+
+The panel's tabs filter the list: All, Today, Fuse, Loose, Goals, and Done. Each tab shows its count. Done lists the last 7 days, and each entry has Undo.
 
 Once each morning the panel opens by itself until you acknowledge the list.
 
-**Meeting mute** turns shakes into a red strip, except an overdue short fuse, which keeps shaking.
+**Nudges escalate.** Each item's first two nudges of the day are ordinary Windows notifications. Clicking one opens the panel on that item. The third is the full MSN nudge: the panel jumps to the front, shakes, and plays a sound, and from then on that item keeps getting the full nudge for the rest of the day. Loose taps and weekly objective questions stay as notifications. If a notification can't be shown, the panel opens quietly instead.
+
+**Meeting mute** turns shakes into a red strip and holds notifications, except an overdue short fuse, which keeps going.
 
 Snooze choices are 10 minutes, 1 hour, after lunch (1:15pm, or 90 minutes if lunch has passed), and tomorrow morning (8:30am). Snoozes are counted. After 2 in a day the gaps halve. After 4 the copy gets blunt and “tomorrow morning” stops being a way out.
 
@@ -65,14 +71,21 @@ npm run dist:win
 
 The setup executable is written to `release/`. It is a per-user install (so it can register a logon entry under the current user) and it asks for the install directory.
 
-On first launch of the packaged app, Work Nag registers itself to start at Windows logon via Electron's login item settings (`HKCU\...\CurrentVersion\Run`). The footer switch “Starts at logon” and the same flag in the data file turn that off or on. Quit from the tray icon; closing the strip only collapses the panel.
+On first launch of the packaged app, Work Nag registers itself to start at Windows logon via Electron's login item settings (`HKCU\...\CurrentVersion\Run`). The footer switch “Starts at logon” and the same flag in the data file turn that off or on. Quit from the tray icon; closing only hides the window.
+
+The first launch also puts a "Work Nag" shortcut on the desktop and in the Start Menu, both registered with the app's notification ID so Windows notifications show the right name. It does this once. The tray item "Put an icon on the desktop" recreates the desktop shortcut if you delete it.
+
+### Portable copy (no installer)
+
+`npm run dist:win-zip` writes `release/Work Nag-<version>-win.zip`. Unzip it anywhere and run `Work Nag.exe`. This build can be made on Linux. It skips editing the exe's own icon, which needs Wine, so the exe keeps Electron's icon while the shortcuts and tray use Work Nag's.
 
 ## Keys
 
 - `Ctrl+Shift+Space` opens or closes the panel from anywhere.
 - `1`–`4` pick Today, Loose, Short fuse, Objective. In a text field, use `Ctrl+1` through `Ctrl+4`.
 - `Enter` adds the line.
-- `j` / `k` move through the list. `x` marks done. `s` snoozes. `r` rolls, once the cutoff has passed. `m` toggles meeting mute. `Esc` returns to the strip.
+- `[` and `]` move between the tabs.
+- `j` / `k` move through the list. `x` marks done. `s` snoozes, then `1`–`4` pick the time. `r` rolls, once the cutoff has passed. `m` toggles meeting mute. `Esc` returns to the strip.
 - During a nudge there is no dismiss. `d` is done, `r` rolls when that is allowed, and `1`–`4` are the snooze times.
 
 ## What still needs a Windows machine
@@ -82,4 +95,5 @@ This repo can run the strip, the panel, and a debug nudge on Linux. These behavi
 - The NSIS installer and the logon autostart registry entry.
 - Stealing focus from a foreground app, always-on-top against a full-screen window, and the global hotkey.
 - The tray icon, the shake moving the native window, and the nudge sound on the default audio device.
+- Windows notifications (Focus Assist and company policy can hide them) and the desktop and Start Menu shortcuts.
 - Remembering the right monitor after a dock or display change.

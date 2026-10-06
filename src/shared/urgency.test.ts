@@ -10,6 +10,7 @@ import {
   isMorningPending,
   itemStatus,
   nudgeMessage,
+  openFromToast,
   recordNudge,
   repeatGapMs,
   resolveSnooze,
@@ -281,12 +282,54 @@ describe('meeting mute and escalation copy', () => {
     expect(ev.strip.meetingMute).toBe(true)
   })
 
-  it('does not silence a quiet loose tap', () => {
+  it('holds a quiet loose pop-up until the meeting ends, without a red strip', () => {
     const now = at(2026, 10, 7, 16)
     const old = createItem({ kind: 'loose', text: 'Batteries', now, createdAt: addDays(now, -5), id: 'old' })
-    const ev = evaluate(state([old], { meetingMute: true }), now)
-    expect(ev.modal?.intensity).toBe('quiet')
-    expect(ev.strip.alert).toBe(false)
+    const muted = evaluate(state([old], { meetingMute: true }), now)
+    expect(muted.modal).toBeNull()
+    expect(muted.strip.alert).toBe(false)
+    const after = evaluate(state([old]), now)
+    expect(after.modal?.intensity).toBe('quiet')
+    expect(after.modal?.delivery).toBe('toast')
+  })
+
+  it('sends two ordinary pop-ups before the full nudge', () => {
+    const start = at(2026, 10, 7, 15, 30)
+    let current = state([todayItem(start, at(2026, 10, 7, 18))])
+    const gap = repeatGapMs('today-late', 0, {})
+
+    const first = evaluate(current, start).modal!
+    expect(first.delivery).toBe('toast')
+    current = recordNudge(current, first, start)
+    expect(current.pendingNudge).toBeUndefined()
+    expect(evaluate(current, new Date(start.getTime() + gap - 1_000)).modal).toBeNull()
+
+    const t2 = new Date(start.getTime() + gap)
+    const second = evaluate(current, t2).modal!
+    expect(second.delivery).toBe('toast')
+    current = recordNudge(current, second, t2)
+
+    const t3 = new Date(t2.getTime() + gap)
+    const third = evaluate(current, t3).modal!
+    expect(third.delivery).toBe('modal')
+    expect(third.intensity).toBe('shake')
+    current = recordNudge(current, third, t3)
+    expect(current.pendingNudge?.reason).toBe('today-late')
+
+    current = applyAction(current, { type: 'snooze', id: 'today', choice: '10m' }, t3)
+    const t4 = new Date(t3.getTime() + 11 * 60_000)
+    expect(evaluate(current, t4).modal?.delivery).toBe('modal')
+
+    const tomorrow = at(2026, 10, 8, 15, 30)
+    const fresh = { ...current, items: current.items.map((item) => ({ ...item, cutoff: at(2026, 10, 8, 18).toISOString() })) }
+    expect(evaluate(fresh, tomorrow).modal?.delivery).toBe('toast')
+  })
+
+  it('opens a clicked pop-up as a quiet panel, not a shake', () => {
+    const now = at(2026, 10, 7, 15, 30)
+    const opened = openFromToast(state([todayItem(now, at(2026, 10, 7, 18))]), 'today-late', 'today', now)
+    expect(opened.pendingNudge?.intensity).toBe('quiet')
+    expect(opened.pendingNudge?.itemId).toBe('today')
   })
 
   it('gets shorter and blunter after repeated snoozes', () => {
@@ -346,24 +389,28 @@ describe('objectives', () => {
     let ev = evaluate(current, now)
     expect(ev.modal?.reason).toBe('objective-weekly')
     expect(ev.modal?.intensity).toBe('quiet')
+    expect(ev.modal?.delivery).toBe('toast')
     expect(nudgeMessage(current.items[0], 'objective-weekly', 0, now).headline).toBe('What is the next physical piece?')
 
     current = recordNudge(current, ev.modal!, now)
-    current = applyAction(current, { type: 'snooze', id: 'obj', choice: '10m' }, now)
+    expect(current.items[0].ignoredCheckIns).toBe(0)
+    expect(evaluate(current, at(2026, 10, 7, 16)).modal).toBeNull()
+
+    const day2 = at(2026, 10, 8, 9)
+    ev = evaluate(current, day2)
+    expect(ev.modal?.reason).toBe('objective-weekly')
+    current = recordNudge(current, ev.modal!, day2)
     expect(current.items[0].ignoredCheckIns).toBe(1)
 
-    const later = new Date(now.getTime() + 11 * 60_000)
-    ev = evaluate(current, later)
-    expect(ev.modal?.reason).toBe('objective-weekly')
-    current = recordNudge(current, ev.modal!, later)
-    current = applyAction(current, { type: 'snooze', id: 'obj', choice: '10m' }, later)
+    const day3 = at(2026, 10, 9, 9)
+    current = recordNudge(current, evaluate(current, day3).modal!, day3)
     expect(current.items[0].ignoredCheckIns).toBe(2)
 
-    const later2 = new Date(later.getTime() + 11 * 60_000)
-    ev = evaluate(current, later2)
+    const later = new Date(day3.getTime() + 60 * 60_000)
+    ev = evaluate(current, later)
     expect(ev.modal?.reason).toBe('objective-escalated')
     expect(ev.modal?.intensity).toBe('shake')
-    expect(nudgeMessage(current.items[0], 'objective-escalated', 0, later2).headline).toBe('No next step. This is fiction.')
+    expect(nudgeMessage(current.items[0], 'objective-escalated', 0, later).headline).toBe('No next step. This is fiction.')
   })
 
   it('can spawn the next step onto Today and resets the check-in', () => {

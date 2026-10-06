@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Action, HostSnapshot, Kind, NudgePresentation, SnoozeChoice } from '@shared/types'
+import type { Action, HostSnapshot, Item, Kind, NudgePresentation, SnoozeChoice } from '@shared/types'
 import { HOTKEY_LABEL } from '@shared/types'
-import { canCollapse, canRoll, doneTodayCount, groupOpen, itemStatus, loosePile, ruleOptionsFromDebug, snoozeOptions } from '@shared/urgency'
-import { dayKey } from '@shared/time'
+import {
+  canCollapse,
+  canRoll,
+  groupOpen,
+  itemStatus,
+  loosePile,
+  recentlyDone,
+  ruleOptionsFromDebug,
+  snoozeOptions,
+} from '@shared/urgency'
+import { calendarDaysFrom, dayKey, formatClock } from '@shared/time'
 import { Button } from '@/components/ui/button'
 import { Composer } from '@/components/Composer'
 import { NudgeView } from '@/components/NudgeView'
+import { WindowControls } from '@/components/WindowControls'
 
 const KIND_BY_KEY: Kind[] = ['today', 'loose', 'short-fuse', 'objective']
 const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
@@ -15,11 +25,33 @@ const SNOOZE_BY_KEY: Record<string, SnoozeChoice> = {
   '4': 'tomorrow-morning',
 }
 
+const ORDER: Kind[] = ['today', 'short-fuse', 'loose', 'objective']
+
 const SECTION: Record<Kind, string> = {
   today: 'TODAY',
   'short-fuse': 'SHORT FUSE',
   loose: 'LOOSE',
   objective: 'OBJECTIVE',
+}
+
+type View = 'all' | Kind | 'done'
+
+const TABS: { id: View; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'today', label: 'Today' },
+  { id: 'short-fuse', label: 'Fuse' },
+  { id: 'loose', label: 'Loose' },
+  { id: 'objective', label: 'Goals' },
+  { id: 'done', label: 'Done' },
+]
+
+function doneWhen(item: Item, now: Date): string {
+  if (!item.doneAt) return ''
+  const at = new Date(item.doneAt)
+  const days = calendarDaysFrom(at, now)
+  if (days <= 0) return `done ${formatClock(at)}`
+  if (days === 1) return 'done yesterday'
+  return `done ${days} days ago`
 }
 
 export function PanelView({
@@ -38,13 +70,26 @@ export function PanelView({
   const { state, debug, trayOk } = host
   const rules = ruleOptionsFromDebug(debug)
   const groups = groupOpen(state.items)
-  const flat = [...groups.today, ...groups['short-fuse'], ...groups.loose, ...groups.objective]
+  const done = recentlyDone(state.items, now)
+  const [view, setView] = useState<View>('all')
+  const visibleKinds = view === 'all' ? ORDER : view === 'done' ? [] : [view]
+  const flat = visibleKinds.flatMap((section) => groups[section])
   const [selectedId, setSelectedId] = useState<string | null>(flat[0]?.id ?? null)
   const [kind, setKind] = useState<Kind>('today')
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const pile = loosePile(state.items)
-  const doneCount = doneTodayCount(state.items, now)
+  const openCount = ORDER.reduce((sum, section) => sum + groups[section].length, 0)
+  const collapsible = canCollapse(state, now)
+
+  const counts: Record<View, number> = {
+    all: openCount,
+    today: groups.today.length,
+    'short-fuse': groups['short-fuse'].length,
+    loose: groups.loose.length,
+    objective: groups.objective.length,
+    done: done.length,
+  }
 
   useEffect(() => {
     if (!nudge) inputRef.current?.focus()
@@ -80,16 +125,21 @@ export function PanelView({
         }
         return
       }
-      if (event.key === 'Escape' && !typing && canCollapse(state, now)) {
+      if (event.key === 'Escape' && !typing && collapsible) {
         event.preventDefault()
         onAct({ type: 'set-expanded', expanded: false })
         return
       }
       if (typing) return
-      if (event.key === 'm') {
+      if (event.key === '[' || event.key === ']') {
+        event.preventDefault()
+        const index = TABS.findIndex((tab) => tab.id === view)
+        const next = (index + (event.key === ']' ? 1 : TABS.length - 1)) % TABS.length
+        setView(TABS[next].id)
+      } else if (event.key === 'm') {
         event.preventDefault()
         onAct({ type: 'toggle-mute' })
-      } else if (KIND_BY_KEY[Number(event.key) - 1] && !event.altKey) {
+      } else if (KIND_BY_KEY[Number(event.key) - 1] && !event.altKey && !snoozeFor) {
         setKind(KIND_BY_KEY[Number(event.key) - 1])
         inputRef.current?.focus()
       } else if (event.key === 'n') {
@@ -117,21 +167,112 @@ export function PanelView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [flat, nudge, now, onAct, selectedId, snoozeFor, state])
+  }, [collapsible, flat, nudge, now, onAct, selectedId, snoozeFor, view])
+
+  function renderItem(item: Item) {
+    const selected = item.id === selectedId
+    const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
+    return (
+      <li key={item.id} className={selected ? 'bg-paper/5' : undefined}>
+        <div className="flex items-start gap-2 border-b border-paper/10 py-1.5" onClick={() => setSelectedId(item.id)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="mt-0.5 h-7 px-2"
+            onClick={(event) => {
+              event.stopPropagation()
+              onAct({ type: 'done', id: item.id })
+            }}
+          >
+            Done
+          </Button>
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] leading-5">{item.text}</p>
+            <p className={`font-mono text-[11px] leading-4 ${item.rolledDays > 0 ? 'text-signal' : 'text-paper/55'}`}>
+              {itemStatus(item, now)}
+            </p>
+            {item.consequence && (
+              <p className="text-[12px] leading-4 text-paper/45">If this slips: {item.consequence}</p>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2"
+              onClick={() => setSnoozeFor(snoozeFor === item.id ? null : item.id)}
+            >
+              Snooze
+            </Button>
+            {canRoll(item, now) && (
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'roll', id: item.id })}>
+                Roll
+              </Button>
+            )}
+            {item.kind === 'objective' && item.nextStep && (
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'spawn-today', id: item.id })}>
+                On Today
+              </Button>
+            )}
+          </div>
+        </div>
+        {item.kind === 'loose' && pile.length > 7 && !item.keptAt && (
+          <div className="flex gap-1 py-1">
+            <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'make-today', id: item.id })}>
+              Today
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'delete', id: item.id })}>
+              Delete
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'keep', id: item.id })}>
+              Keep
+            </Button>
+          </div>
+        )}
+        {snoozeFor === item.id && (
+          <div className="flex flex-wrap gap-1 pb-2">
+            {choices.map((choice, index) => (
+              <Button
+                key={choice.choice}
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onAct({ type: 'snooze', id: item.id, choice: choice.choice })
+                  setSnoozeFor(null)
+                }}
+              >
+                <span className="font-mono text-[10px] opacity-60">{index + 1}</span>
+                {choice.label}
+              </Button>
+            ))}
+            <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'delete', id: item.id })}>
+              Delete
+            </Button>
+          </div>
+        )}
+      </li>
+    )
+  }
 
   return (
     <div className="flex h-full flex-col bg-ink text-paper">
-      <header className="drag flex items-center justify-between border-b border-paper/15 px-3 py-2">
+      <header className="drag flex items-center justify-between gap-2 border-b border-paper/15 py-1 pl-3 pr-1">
         <span className="font-mono text-[12px] tracking-[0.18em]">WORK NAG</span>
-        <Button
-          type="button"
-          size="sm"
-          variant={state.meetingMute ? 'default' : 'ghost'}
-          className="no-drag"
-          onClick={() => onAct({ type: 'toggle-mute' })}
-        >
-          {state.meetingMute ? 'In a meeting' : 'Meeting mute'}
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={state.meetingMute ? 'default' : 'ghost'}
+            className="no-drag h-7"
+            onClick={() => onAct({ type: 'toggle-mute' })}
+          >
+            {state.meetingMute ? 'In a meeting' : 'Meeting mute'}
+          </Button>
+          <WindowControls onAct={onAct} canCollapse={collapsible} expanded />
+        </div>
       </header>
 
       {host.loadError && <p className="no-drag border-b border-signal px-3 py-2 text-sm text-signal">{host.loadError}</p>}
@@ -164,112 +305,76 @@ export function PanelView({
               </Button>
             </div>
           )}
-          <div className="no-drag min-h-0 flex-1 overflow-y-auto">
-            <div className="px-3 py-2">
-            {flat.length === 0 && (
-              <p className="py-6 text-sm leading-relaxed text-paper/70">
-                Nothing that can hurt you today. Add a line before it slips.
-              </p>
-            )}
-            {(Object.keys(SECTION) as Kind[]).map((section) => {
-              const items = groups[section]
-              if (items.length === 0) return null
+          <nav className="no-drag grid grid-cols-6 border-b border-paper/15" aria-label="Show">
+            {TABS.map((tab) => {
+              const active = tab.id === view
               return (
-                <section key={section} className="mb-3">
-                  <h2 className="mb-1 font-mono text-[11px] tracking-[0.16em] text-paper/50">
-                    {SECTION[section]} {items.length}
-                  </h2>
-                  <ul>
-                    {items.map((item) => {
-                      const selected = item.id === selectedId
-                      const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
-                      return (
-                        <li key={item.id} className={selected ? 'bg-paper/5' : undefined}>
-                          <div className="flex items-start gap-2 border-b border-paper/10 py-1.5" onClick={() => setSelectedId(item.id)}>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="mt-0.5 h-7 px-2"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                onAct({ type: 'done', id: item.id })
-                              }}
-                            >
-                              Done
-                            </Button>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[15px] leading-5">{item.text}</p>
-                              <p className={`font-mono text-[11px] leading-4 ${item.rolledDays > 0 ? 'text-signal' : 'text-paper/55'}`}>
-                                {itemStatus(item, now)}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 flex-col items-end gap-1">
-                              <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => setSnoozeFor(snoozeFor === item.id ? null : item.id)}>
-                                Snooze
-                              </Button>
-                              {canRoll(item, now) && (
-                                <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'roll', id: item.id })}>
-                                  Roll
-                                </Button>
-                              )}
-                              {item.kind === 'objective' && item.nextStep && (
-                                <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'spawn-today', id: item.id })}>
-                                  On Today
-                                </Button>
-                              )}
-                            </div>
-                          </div>
-                          {item.kind === 'loose' && pile.length > 7 && !item.keptAt && (
-                            <div className="flex gap-1 py-1">
-                              <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'make-today', id: item.id })}>
-                                Today
-                              </Button>
-                              <Button type="button" size="sm" variant="outline" onClick={() => onAct({ type: 'delete', id: item.id })}>
-                                Delete
-                              </Button>
-                              <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'keep', id: item.id })}>
-                                Keep
-                              </Button>
-                            </div>
-                          )}
-                          {snoozeFor === item.id && (
-                            <div className="flex flex-wrap gap-1 pb-2">
-                              {choices.map((choice) => (
-                                <Button
-                                  key={choice.choice}
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => {
-                                    onAct({ type: 'snooze', id: item.id, choice: choice.choice })
-                                    setSnoozeFor(null)
-                                  }}
-                                >
-                                  {choice.label}
-                                </Button>
-                              ))}
-                              <Button type="button" size="sm" variant="ghost" onClick={() => onAct({ type: 'delete', id: item.id })}>
-                                Delete
-                              </Button>
-                            </div>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </section>
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setView(tab.id)}
+                  className={`flex flex-col items-center gap-0.5 border-b-2 py-1.5 text-[12px] ${
+                    active ? 'border-signal text-paper' : 'border-transparent text-paper/55 hover:text-paper'
+                  }`}
+                >
+                  <span className="font-mono text-[15px] leading-none">{counts[tab.id]}</span>
+                  <span>{tab.label}</span>
+                </button>
               )
             })}
-            </div>
-            <Composer
-              now={now}
-              kind={kind}
-              onKind={setKind}
-              inputRef={inputRef}
-              onAdd={(draft) => onAct({ type: 'add', ...draft })}
-            />
+          </nav>
+          <div className="no-drag min-h-0 flex-1 overflow-y-auto px-3 py-2">
+            {view === 'done' ? (
+              done.length === 0 ? (
+                <p className="py-6 text-sm leading-relaxed text-paper/70">Nothing finished this week yet.</p>
+              ) : (
+                <ul>
+                  {done.map((item) => (
+                    <li key={item.id} className="flex items-start gap-2 border-b border-paper/10 py-1.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[15px] leading-5 text-paper/60 line-through decoration-paper/30">{item.text}</p>
+                        <p className="font-mono text-[11px] leading-4 text-paper/45">
+                          {SECTION[item.kind].toLowerCase()} · {doneWhen(item, now)}
+                        </p>
+                      </div>
+                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => onAct({ type: 'undo-done', id: item.id })}>
+                        Undo
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : flat.length === 0 ? (
+              <p className="py-6 text-sm leading-relaxed text-paper/70">
+                {view === 'all'
+                  ? 'Nothing that can hurt you today. Add a line before it slips.'
+                  : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
+              </p>
+            ) : (
+              visibleKinds.map((section) => {
+                const items = groups[section]
+                if (items.length === 0) return null
+                return (
+                  <section key={section} className="mb-3">
+                    {view === 'all' && (
+                      <h2 className="mb-1 font-mono text-[11px] tracking-[0.16em] text-paper/50">
+                        {SECTION[section]} {items.length}
+                      </h2>
+                    )}
+                    <ul>{items.map(renderItem)}</ul>
+                  </section>
+                )
+              })
+            )}
           </div>
+          <Composer
+            now={now}
+            kind={kind}
+            onKind={setKind}
+            inputRef={inputRef}
+            onAdd={(draft) => onAct({ type: 'add', ...draft })}
+          />
         </>
       )}
 
@@ -279,10 +384,9 @@ export function PanelView({
             ? 'd done · r roll · 1–4 snooze'
             : morning
               ? "Look once, then I've seen it"
-              : `${HOTKEY_LABEL} · 1–4 kind · x done · s snooze · m mute · esc`}
+              : `${HOTKEY_LABEL} · [ ] tabs · x done · s snooze · m mute`}
         </span>
         <span className="flex shrink-0 items-center gap-2">
-          {doneCount > 0 && <span>{doneCount} done</span>}
           {debug && <span className="text-signal">DEBUG</span>}
           <button type="button" className="hover:text-paper" onClick={() => onAct({ type: 'set-autostart', on: !state.autostart })}>
             {state.autostart ? 'Starts at logon' : 'Logon off'}

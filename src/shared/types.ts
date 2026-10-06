@@ -34,6 +34,8 @@ export interface Item {
   snoozesToday: number
   snoozeDay?: string
   lastNudgeAt?: string
+  nudgesToday: number
+  nudgeDay?: string
   firedSlots: string[]
   keptAt?: string
   sourceObjectiveId?: string
@@ -64,6 +66,7 @@ export interface PersistedState {
   pruneSnoozeDay?: string
   pendingNudge?: PendingNudge
   window?: WindowSpot
+  shortcutsCreated?: boolean
 }
 
 export interface RuleOptions {
@@ -73,9 +76,12 @@ export interface RuleOptions {
   compressTime?: boolean
 }
 
+export type Delivery = 'toast' | 'modal'
+
 export interface ModalPlan {
   reason: NudgeReason
   intensity: 'shake' | 'quiet'
+  delivery: Delivery
   itemId?: string
   slot?: string
   priority: number
@@ -131,6 +137,7 @@ export type DataAction =
       nextStep?: string
     }
   | { type: 'done'; id: string }
+  | { type: 'undo-done'; id: string }
   | { type: 'delete'; id: string }
   | { type: 'snooze'; id: string; choice: SnoozeChoice }
   | { type: 'roll'; id: string }
@@ -144,7 +151,12 @@ export type DataAction =
   | { type: 'check-in'; id: string; text: string }
   | { type: 'snooze-prune'; choice: SnoozeChoice }
 
-export type Action = DataAction | { type: 'set-expanded'; expanded: boolean } | { type: 'quit' }
+export type Action =
+  | DataAction
+  | { type: 'set-expanded'; expanded: boolean }
+  | { type: 'minimize' }
+  | { type: 'hide' }
+  | { type: 'quit' }
 
 export interface HostSnapshot {
   state: PersistedState

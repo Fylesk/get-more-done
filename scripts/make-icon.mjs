@@ -61,3 +61,20 @@ const out = path.join(process.cwd(), 'build', 'icon.png')
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(out, icon)
 console.log('wrote', out, icon.length)
+
+// Windows shortcuts want an .ico; a single 256px PNG entry is valid on Vista and later.
+const header = Buffer.alloc(22)
+header.writeUInt16LE(0, 0)
+header.writeUInt16LE(1, 2)
+header.writeUInt16LE(1, 4)
+header[6] = 0
+header[7] = 0
+header[8] = 0
+header[9] = 0
+header.writeUInt16LE(1, 10)
+header.writeUInt16LE(32, 12)
+header.writeUInt32LE(icon.length, 14)
+header.writeUInt32LE(22, 18)
+const ico = path.join(process.cwd(), 'build', 'icon.ico')
+fs.writeFileSync(ico, Buffer.concat([header, icon]))
+console.log('wrote', ico)

@@ -8,22 +8,28 @@ import {
   globalShortcut,
   ipcMain,
   nativeImage,
+  Notification,
   screen,
+  shell,
   type NativeImage,
 } from 'electron'
-import { HOTKEY, IPC, type Action, type HostSnapshot } from '../shared/types'
+import { HOTKEY, IPC, type Action, type HostSnapshot, type ModalPlan } from '../shared/types'
 import {
   applyAction,
   canCollapse,
   emptyState,
   evaluate,
   isMorningPending,
+  nudgeMessage,
+  nudgesSoFarToday,
   nudgeView,
+  openFromToast,
   reconcile,
   recordNudge,
   repeatGapMs,
   ruleOptionsFromDebug,
   sampleState,
+  TOASTS_BEFORE_SHAKE,
 } from '../shared/urgency'
 import { dayKey } from '../shared/time'
 import { readState, writeState } from './store'
@@ -44,6 +50,15 @@ if (shotDir || process.env.WORK_NAG_NO_SANDBOX === '1') {
 
 if (process.platform === 'win32') app.setAppUserModelId('app.worknag.desktop')
 
+function resourceFile(name: string): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', name),
+    path.join(process.cwd(), 'build', name),
+    path.join(__dirname, '../../build', name),
+  ]
+  return candidates.find((candidate) => fs.existsSync(candidate))
+}
+
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
@@ -59,6 +74,8 @@ let dataFile = ''
 let state = emptyState()
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let shakeLock = false
+const liveToasts = new Set<Notification>()
+const APP_ID = 'app.worknag.desktop'
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
@@ -188,6 +205,39 @@ function showNudge(reason: string, intensity: 'shake' | 'quiet'): void {
   broadcast()
 }
 
+function showToast(plan: ModalPlan, now: Date): void {
+  const item = state.items.find((entry) => entry.id === plan.itemId)
+  if (!item) return
+  const message = nudgeMessage(item, plan.reason, item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now)
+  const warning =
+    plan.intensity === 'shake' && nudgesSoFarToday(item, now) >= TOASTS_BEFORE_SHAKE ? ' Next time it shakes.' : ''
+  const toast = new Notification({
+    title: item.text,
+    body: [message.headline, message.detail].filter(Boolean).join(' ') + warning,
+    icon: resourceFile('icon.png'),
+    silent: false,
+  })
+  liveToasts.add(toast)
+  const release = () => liveToasts.delete(toast)
+  toast.on('click', () => {
+    release()
+    state = openFromToast(state, plan.reason, item.id, new Date())
+    persist()
+    showNudge(plan.reason, 'quiet')
+  })
+  toast.on('close', release)
+  toast.on('failed', (_event, error) => {
+    release()
+    console.error('toast failed', error)
+    if (state.pendingNudge) return
+    state = openFromToast(state, plan.reason, item.id, new Date())
+    persist()
+    showNudge(plan.reason, 'quiet')
+  })
+  toast.show()
+  console.log(`nudge:toast ${plan.reason} ${nudgesSoFarToday(item, now)}`)
+}
+
 function tick(): void {
   const now = new Date()
   const opts = ruleOptionsFromDebug(debug)
@@ -198,10 +248,17 @@ function tick(): void {
   }
   const evaluation = evaluate(state, now, opts)
   if (evaluation.modal) {
-    state = recordNudge(state, evaluation.modal, now)
+    let plan = evaluation.modal
+    if (plan.delivery === 'toast' && !Notification.isSupported()) plan = { ...plan, delivery: 'modal', intensity: 'quiet' }
+    state = recordNudge(state, plan, now)
     persist()
+    if (plan.delivery === 'toast') {
+      showToast(plan, now)
+      broadcast()
+      return
+    }
     const view = nudgeView(state, now)
-    if (view) showNudge(evaluation.modal.reason, view.intensity)
+    if (view) showNudge(plan.reason, view.intensity)
     else broadcast()
     return
   }
@@ -222,6 +279,51 @@ function tick(): void {
   }
 }
 
+function ensureShortcuts(): void {
+  if (process.platform !== 'win32' || !app.isPackaged || state.shortcutsCreated) return
+  const icon = resourceFile('icon.ico')
+  const options = {
+    target: process.execPath,
+    description: 'Work Nag',
+    appUserModelId: APP_ID,
+    ...(icon ? { icon, iconIndex: 0 } : {}),
+  }
+  const places = [
+    path.join(app.getPath('desktop'), 'Work Nag.lnk'),
+    path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Work Nag.lnk'),
+  ]
+  for (const place of places) {
+    try {
+      if (!fs.existsSync(place)) shell.writeShortcutLink(place, 'create', options)
+    } catch (error) {
+      console.error('shortcut failed', place, error)
+    }
+  }
+  state = { ...state, shortcutsCreated: true }
+  persist()
+}
+
+function addDesktopIcon(): void {
+  if (process.platform !== 'win32') return
+  const icon = resourceFile('icon.ico')
+  try {
+    shell.writeShortcutLink(path.join(app.getPath('desktop'), 'Work Nag.lnk'), 'replace', {
+      target: process.execPath,
+      description: 'Work Nag',
+      appUserModelId: APP_ID,
+      ...(icon ? { icon, iconIndex: 0 } : {}),
+    })
+  } catch (error) {
+    console.error('desktop icon failed', error)
+  }
+}
+
+function hideToTray(): void {
+  if (!win || win.isDestroyed()) return
+  if (trayOk) win.hide()
+  else win.minimize()
+}
+
 function applyAutostart(on: boolean): void {
   if (!app.isPackaged && process.env.WORK_NAG_AUTOSTART !== '1') return
   try {
@@ -239,6 +341,15 @@ function rebuildTray(): void {
       click: () => setExpanded(true),
     },
     {
+      label: 'Show strip',
+      click: () => {
+        if (canCollapse(state, new Date())) expanded = false
+        layout()
+        yank()
+        broadcast()
+      },
+    },
+    {
       label: 'Meeting mute',
       type: 'checkbox',
       checked: state.meetingMute,
@@ -250,6 +361,9 @@ function rebuildTray(): void {
         else broadcast()
       },
     },
+    ...(process.platform === 'win32'
+      ? [{ label: 'Put an icon on the desktop', click: () => addDesktopIcon() }]
+      : []),
     { type: 'separator' },
     {
       label: 'Quit',
@@ -305,10 +419,11 @@ function createWindow(): void {
     frame: false,
     transparent: false,
     alwaysOnTop: true,
-    skipTaskbar: true,
+    skipTaskbar: false,
     resizable: false,
     maximizable: false,
-    minimizable: false,
+    minimizable: true,
+    title: 'Work Nag',
     fullscreenable: false,
     show: false,
     autoHideMenuBar: true,
@@ -332,7 +447,7 @@ function createWindow(): void {
   win.on('close', (event) => {
     if (quitting) return
     event.preventDefault()
-    if (canCollapse(state, new Date())) setExpanded(false)
+    hideToTray()
   })
   win.on('move', () => {
     if (programmatic) return
@@ -355,6 +470,14 @@ function handleAction(action: Action): HostSnapshot {
   }
   if (action.type === 'set-expanded') {
     setExpanded(action.expanded)
+    return snapshot()
+  }
+  if (action.type === 'minimize') {
+    win?.minimize()
+    return snapshot()
+  }
+  if (action.type === 'hide') {
+    hideToTray()
     return snapshot()
   }
   const opts = ruleOptionsFromDebug(debug)
@@ -414,8 +537,9 @@ async function runShots(dir: string): Promise<void> {
   await sleep(400)
   await capture(path.join(dir, 'panel.png'))
 
-  const plan = evaluate(state, new Date(), ruleOptionsFromDebug(true)).modal
-  if (!plan) throw new Error('debug rules did not produce a nudge')
+  const found = evaluate(state, new Date(), ruleOptionsFromDebug(true)).modal
+  if (!found) throw new Error('debug rules did not produce a nudge')
+  const plan: ModalPlan = { ...found, delivery: 'modal' }
   state = recordNudge(state, plan, new Date())
   persist()
   showNudge(plan.reason, plan.intensity === 'shake' ? 'shake' : 'quiet')
@@ -450,6 +574,7 @@ if (gotLock) app.whenReady().then(async () => {
   }
   console.log('data', dataFile)
   applyAutostart(state.autostart)
+  ensureShortcuts()
   createWindow()
   createTray()
   const registered = globalShortcut.register(HOTKEY, () => {

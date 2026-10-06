@@ -1,6 +1,15 @@
-import type { StripModel } from '@shared/types'
+import type { Action, StripModel } from '@shared/types'
+import { WindowControls } from '@/components/WindowControls'
 
-export function StripView({ strip, onOpen }: { strip: StripModel; onOpen: () => void }) {
+export function StripView({
+  strip,
+  onOpen,
+  onAct,
+}: {
+  strip: StripModel
+  onOpen: () => void
+  onAct: (action: Action) => void
+}) {
   return (
     <div className={`drag flex h-full items-stretch ${strip.alert ? 'bg-signal text-ink' : 'bg-ink text-paper'}`}>
       <div className="flex w-3 shrink-0 items-center justify-center text-[10px] tracking-tighter text-current/40" aria-hidden>
@@ -13,9 +22,7 @@ export function StripView({ strip, onOpen }: { strip: StripModel; onOpen: () => 
         }`}
         onClick={onOpen}
       >
-        <span className="shrink-0 font-mono text-[12px] tracking-[0.14em]">
-          {strip.todayCount} TODAY
-        </span>
+        <span className="shrink-0 font-mono text-[12px] tracking-[0.14em]">{strip.todayCount} TODAY</span>
         <span className="truncate text-[14px] leading-none">{strip.line}</span>
         {strip.meetingMute && (
           <span className={`shrink-0 font-mono text-[10px] tracking-[0.14em] ${strip.alert ? 'text-ink' : 'text-signal'}`}>
@@ -23,6 +30,9 @@ export function StripView({ strip, onOpen }: { strip: StripModel; onOpen: () => 
           </span>
         )}
       </button>
+      <div className="flex items-center pr-1">
+        <WindowControls onAct={onAct} canCollapse={false} expanded={false} tone={strip.alert ? 'alert' : 'dark'} />
+      </div>
     </div>
   )
 }
