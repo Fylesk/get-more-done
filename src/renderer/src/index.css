@@ -1,0 +1,167 @@
+@import './design-tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-sans), 'Segoe UI', Inter, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  button,
+  input {
+    font-family: inherit;
+  }
+
+  input[type='date'],
+  input[type='time'] {
+    color-scheme: dark;
+  }
+
+  ::selection {
+    background: var(--color-signal);
+    color: var(--color-ink);
+  }
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(243, 236, 223, 0.28);
+}
+
+@keyframes nag-shake {
+  0% { transform: translateX(0); }
+  12% { transform: translateX(-8px) rotate(-0.4deg); }
+  24% { transform: translateX(8px) rotate(0.4deg); }
+  36% { transform: translateX(-6px); }
+  48% { transform: translateX(6px); }
+  60% { transform: translateX(-3px); }
+  72% { transform: translateX(3px); }
+  84% { transform: translateX(-1px); }
+  100% { transform: translateX(0); }
+}
+
+.shake {
+  animation: nag-shake var(--motion-shake) linear var(--motion-shake-repeats);
+}
+
+@keyframes nag-count-tick {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.35;
+  }
+}
+
+.nag-count-tick {
+  animation: nag-count-tick 0.2s linear;
+}
+
+@keyframes nag-flash-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.nag-flash-enter {
+  animation: nag-flash-in 0.12s linear;
+}
+
+@keyframes nag-snooze-exit {
+  to {
+    opacity: 0.4;
+    transform: translateY(3px);
+  }
+}
+
+.nag-snooze-exit {
+  animation: nag-snooze-exit 0.22s linear forwards;
+}
+
+@keyframes nag-keep-exit {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.nag-keep-exit {
+  animation: nag-keep-exit 0.18s linear forwards;
+}
+
+@keyframes nag-row-collapse {
+  to {
+    opacity: 0;
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+
+.nag-row-collapse {
+  overflow: hidden;
+  animation: nag-row-collapse 0.24s linear forwards;
+}
+
+@keyframes nag-done-banner {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.nag-done-banner {
+  animation: nag-done-banner var(--motion-done-banner) cubic-bezier(0.16, 0.84, 0.28, 1) forwards;
+}
+
+@keyframes nag-done-leave {
+  0%,
+  68% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    max-height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
+.nag-done-exit {
+  overflow: hidden;
+  max-height: 8rem;
+  animation: nag-done-leave var(--motion-done-exit) linear forwards;
+}

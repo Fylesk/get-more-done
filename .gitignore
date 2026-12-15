@@ -1,0 +1,10 @@
+node_modules
+out
+release
+dist
+*.log
+.DS_Store
+*.tmp
+work-nag.json
+build/build-id.txt
+.telegram/
