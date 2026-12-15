@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { BellOff, Check, CornerDownLeft, Flame, MessageCircle, Mic, Plus, X } from 'lucide-react'
+import { Check, CornerDownLeft, Mic, Plus, X } from 'lucide-react'
 import { pickDoneLine } from '@shared/doneLines'
 import { KIND_LABEL, KINDS, type Action, type Kind, type StripModel } from '@shared/types'
-import { addDays, endOfWorkday } from '@shared/time'
-import { CountTick } from '@/components/CountTick'
+import { addDays, dateInputValue, defaultTodayCutoff, endOfWorkday, fromDateAndTime, nextOpenDay, timeInputValue } from '@shared/time'
 import { KindIcon } from '@/components/KindIcon'
-import { Mark } from '@/components/Mark'
 import { WindowControls } from '@/components/WindowControls'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,33 +11,56 @@ import { cn } from '@/lib/utils'
 
 const PLACEHOLDER: Record<Kind, string> = {
   today: 'Today task',
-  'short-fuse': 'Short fuse, due tomorrow 6pm',
+  'short-fuse': 'Tomorrow task',
   loose: 'Loose task',
   objective: 'Objective, target in 14 days',
 }
 
 export function StripView({
   strip,
+  businessDays = true,
   onOpen,
-  onFollowUp,
   onAct,
 }: {
   strip: StripModel
+  businessDays?: boolean
   onOpen: () => void
-  onFollowUp: () => void
   onAct: (action: Action) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [kind, setKind] = useState<Kind | null>(null)
   const [text, setText] = useState('')
+  const [details, setDetails] = useState(false)
+  const [whenDate, setWhenDate] = useState('')
+  const [whenTime, setWhenTime] = useState('18:00')
   const [cheer, setCheer] = useState<string | null>(null)
   const finishing = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const alert = strip.alert
 
   useEffect(() => {
-    if (adding && kind) inputRef.current?.focus()
-  }, [adding, kind])
+    if (!kind) return
+    const now = new Date()
+    if (kind === 'today') {
+      const cutoff = defaultTodayCutoff(now)
+      setWhenDate(dateInputValue(cutoff))
+      setWhenTime(timeInputValue(cutoff))
+    } else if (kind === 'short-fuse') {
+      setWhenDate(dateInputValue(nextOpenDay(now, businessDays)))
+      setWhenTime('18:00')
+    } else if (kind === 'objective') {
+      setWhenDate(dateInputValue(addDays(now, 14)))
+      setWhenTime('18:00')
+    } else if (kind === 'loose') {
+      setWhenDate(dateInputValue(addDays(now, 7)))
+      setWhenTime('18:00')
+    }
+    setDetails(false)
+  }, [businessDays, kind])
+
+  useEffect(() => {
+    if (adding && kind && !details) inputRef.current?.focus()
+  }, [adding, details, kind])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -73,46 +94,54 @@ export function StripView({
   function cancel() {
     setText('')
     setKind(null)
+    setDetails(false)
     setAdding(false)
-  }
-
-  function finish(id: string) {
-    if (finishing.current) return
-    finishing.current = true
-    setCheer(pickDoneLine())
-    window.setTimeout(() => {
-      finishing.current = false
-      setCheer(null)
-      onAct({ type: 'done', id })
-    }, 700)
   }
 
   function submit() {
     const line = text.trim()
     if (!line || !kind) return
-    const now = new Date()
-    if (kind === 'short-fuse') {
-      onAct({ type: 'add', kind, text: line, dueAt: endOfWorkday(addDays(now, 1)).toISOString() })
+    if (!details) {
+      setDetails(true)
+      return
+    }
+    if (kind === 'today') {
+      const when = fromDateAndTime(whenDate, whenTime)
+      if (!when) return
+      onAct({ type: 'add', kind, text: line, cutoff: when.toISOString() })
+    } else if (kind === 'short-fuse') {
+      const when = fromDateAndTime(dateInputValue(nextOpenDay(new Date(), businessDays)), whenTime)
+      if (!when) return
+      onAct({ type: 'add', kind, text: line, dueAt: when.toISOString() })
+    } else if (kind === 'loose') {
+      const when = fromDateAndTime(whenDate, whenTime)
+      if (!when) return
+      onAct({ type: 'add', kind, text: line, dueAt: when.toISOString() })
     } else if (kind === 'objective') {
-      onAct({ type: 'add', kind, text: line, targetDate: endOfWorkday(addDays(now, 14)).toISOString() })
+      const when = fromDateAndTime(whenDate, '18:00')
+      if (!when) return
+      onAct({ type: 'add', kind, text: line, targetDate: endOfWorkday(when).toISOString() })
     } else {
       onAct({ type: 'add', kind, text: line })
     }
     cancel()
   }
 
-  const ghost = alert ? 'text-ink/75 hover:bg-ink/15 hover:text-ink' : undefined
+  function finish(id: string) {
+    if (finishing.current) return
+    finishing.current = true
+    const doneKind = strip.focusKind ?? 'today'
+    setCheer(pickDoneLine(doneKind))
+    const ms = doneKind === 'objective' ? 2180 : doneKind === 'short-fuse' ? 1760 : doneKind === 'loose' ? 1460 : 1560
+    window.setTimeout(() => {
+      finishing.current = false
+      setCheer(null)
+      onAct({ type: 'done', id })
+    }, ms)
+  }
 
   return (
-    <div
-      className={cn(
-        'drag flex h-full items-center gap-2 pl-3 pr-2',
-        alert ? 'bg-signal text-ink' : 'bg-ink text-paper',
-        strip.followUpDue && !alert && 'ring-2 ring-inset ring-signal',
-      )}
-    >
-      <Mark size={22} tone={alert ? 'ink' : 'signal'} />
-
+    <div className={cn('drag flex h-full items-center gap-3 bg-ink px-3 text-paper', alert && 'border-l-2 border-l-signal')}>
       {adding ? (
         kind ? (
           <form
@@ -126,39 +155,66 @@ export function StripView({
               type="button"
               size="sm"
               variant="outline"
-              className={cn('h-9 shrink-0 gap-1 px-2 text-[11px]', alert && 'border-ink/30 text-ink hover:border-ink hover:bg-ink/10')}
+              className="h-8 shrink-0 gap-1 px-2 text-[11px]"
               title="Change category"
               aria-label={`Category: ${KIND_LABEL[kind]}. Change category`}
-              onClick={() => setKind(null)}
+              onClick={() => {
+                setDetails(false)
+                setKind(null)
+              }}
             >
-              <KindIcon kind={kind} size={13} strokeWidth={2.25} className={alert ? undefined : 'text-signal'} />
+              <KindIcon kind={kind} size={13} strokeWidth={2.25} />
               {KIND_LABEL[kind]}
             </Button>
-            <Input
-              ref={inputRef}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  cancel()
-                }
-              }}
-              placeholder={PLACEHOLDER[kind]}
-              aria-label={`New ${KIND_LABEL[kind]} task`}
-              maxLength={180}
-              className={cn('h-9', alert && 'border-ink/30 bg-ink/10 text-ink placeholder:text-ink/50 focus-visible:border-ink')}
-            />
+            {details ? (
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{text}</span>
+            ) : (
+              <Input
+                ref={inputRef}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    cancel()
+                  }
+                }}
+                placeholder={PLACEHOLDER[kind]}
+                aria-label={`New ${KIND_LABEL[kind]} task`}
+                maxLength={180}
+                className="h-8"
+              />
+            )}
+            {details && (kind === 'loose' || kind === 'objective') && (
+              <input
+                type="date"
+                autoFocus
+                aria-label={kind === 'objective' ? 'Target' : 'Due date'}
+                value={whenDate}
+                onChange={(event) => setWhenDate(event.target.value)}
+                className="no-drag h-8 w-[7.2rem] shrink-0 rounded-md border border-paper/20 bg-transparent px-1 text-[12px]"
+              />
+            )}
+            {details && (kind === 'today' || kind === 'short-fuse' || kind === 'loose') && (
+              <input
+                type="time"
+                autoFocus={kind !== 'loose'}
+                aria-label={kind === 'today' ? 'Cutoff' : 'Due time'}
+                value={whenTime}
+                onChange={(event) => setWhenTime(event.target.value)}
+                className="no-drag h-8 w-36 shrink-0 rounded-md border border-paper/20 bg-transparent px-2 text-sm"
+              />
+            )}
             <Button
               type="submit"
               size="icon"
-              className={cn('h-9 w-9', alert && 'bg-ink text-paper hover:bg-ink/90')}
+              className="h-9 w-9"
               title="Add (Enter)"
               aria-label="Add"
             >
               <CornerDownLeft size={16} strokeWidth={2.25} />
             </Button>
-            <Button type="button" size="icon" variant="ghost" className={cn('h-9 w-9', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
+            <Button type="button" size="icon" variant="ghost" className="h-9 w-9" title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
               <X size={16} strokeWidth={2.25} />
             </Button>
           </form>
@@ -171,17 +227,16 @@ export function StripView({
                 size="sm"
                 variant="outline"
                 className={cn(
-                  'h-8 min-w-0 flex-1 gap-1 px-1.5 text-[11px]',
-                  alert ? 'border-ink/30 text-ink hover:border-ink hover:bg-ink/10' : 'text-paper/80',
+                  'h-8 min-w-0 flex-1 gap-1 rounded-[9px] border-2 px-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-paper/80',
                 )}
                 title={`${KIND_LABEL[option]} (${index + 1})`}
                 onClick={() => setKind(option)}
               >
-                <KindIcon kind={option} size={13} strokeWidth={2.25} className={alert ? undefined : 'text-signal'} />
+                <KindIcon kind={option} size={13} strokeWidth={2.25} />
                 <span className="truncate">{KIND_LABEL[option]}</span>
               </Button>
             ))}
-            <Button type="button" size="icon" variant="ghost" className={cn('h-8 w-8 shrink-0', ghost)} title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" title="Cancel (Esc)" aria-label="Cancel" onClick={cancel}>
               <X size={16} strokeWidth={2.25} />
             </Button>
           </div>
@@ -190,66 +245,42 @@ export function StripView({
         <>
           <button
             type="button"
-            className="no-drag group relative flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md py-1.5 pr-2 text-left"
-            onClick={strip.followUpDue ? onFollowUp : onOpen}
+            className={cn(
+              'no-drag group relative flex min-w-0 flex-1 items-center gap-3 overflow-hidden text-left',
+              cheer && `nag-reward-${strip.focusKind ?? 'today'}`,
+            )}
+            onClick={onOpen}
             title="Open the list"
           >
-            <span
-              className={cn(
-                'flex h-6 shrink-0 items-center gap-1 rounded-full px-2 font-mono text-[11px] font-medium tracking-[0.08em]',
-                alert ? 'bg-ink/15 text-ink' : 'bg-paper/10 text-paper',
-              )}
-            >
-              <CountTick token={strip.todayCount}>{strip.todayCount}</CountTick>
-              <span className="opacity-70">TODAY</span>
+            <span className="flex w-12 shrink-0 flex-col items-center gap-1">
+              <span className="font-display text-[20px] font-black leading-none">{strip.todayCount}</span>
+              <span className="font-mono text-[12px] leading-none text-paper/55">tasks</span>
             </span>
-            {strip.hotFuse && !alert && (
-              <Flame size={14} strokeWidth={2.5} className="-ml-1 shrink-0 text-signal" aria-label="A short fuse is due inside a day" />
+            <span className="h-8 w-px shrink-0 bg-paper/20" aria-hidden />
+            {strip.focusWhen && (
+              <span className="w-[54px] shrink-0 font-mono text-[13px] tabular-nums text-paper/70">{strip.focusWhen}</span>
             )}
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-[14px] font-medium leading-none group-hover:underline group-hover:decoration-current/30 group-hover:underline-offset-4">
-                {strip.line}
-              </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="truncate font-mono text-[15px] font-medium leading-none">{strip.line}</span>
               {strip.secondaryLine && (
-                <span className="truncate font-mono text-[10px] leading-none text-signal">{strip.secondaryLine}</span>
+                <span className="truncate font-mono text-[12px] leading-none text-paper/55">{strip.secondaryLine}</span>
               )}
             </span>
             {strip.meetingMute && (
-              <span title={strip.muteNote ? `Muted: ${strip.muteNote}` : 'Meeting mute on'} className="flex shrink-0">
-                {strip.muteNote ? (
-                  <Mic size={14} strokeWidth={2.25} className={alert ? 'text-ink' : 'text-signal'} aria-label={`Muted: ${strip.muteNote}`} />
-                ) : (
-                  <BellOff size={14} strokeWidth={2.25} className={alert ? 'text-ink' : 'text-signal'} aria-label="Meeting mute on" />
-                )}
-              </span>
+              <Mic size={14} strokeWidth={2.25} className="text-paper/50" aria-label={strip.muteNote ? `Muted: ${strip.muteNote}` : 'Meeting mute on'} />
             )}
             {cheer && (
-              <span className="nag-done-banner pointer-events-none absolute inset-0 flex items-center justify-end rounded-md bg-signal pr-3 text-[14px] font-semibold tracking-tight text-ink">
+              <span className="nag-done-banner pointer-events-none absolute inset-0 flex items-center justify-end rounded-2xl bg-paper pr-3 text-[14px] font-semibold tracking-tight text-ink">
                 {cheer}
               </span>
             )}
           </button>
 
-          {strip.followUpDue ? (
+          {strip.focusId ? (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="no-drag h-8 gap-1.5 rounded-full border-signal pl-2 pr-3 text-[12px] text-signal"
-              title="Open assigned follow-ups"
-              onClick={onFollowUp}
-            >
-              <MessageCircle size={14} strokeWidth={2.5} />
-              Follow up
-            </Button>
-          ) : strip.focusId ? (
-            <Button
-              type="button"
-              size="sm"
-              className={cn(
-                'no-drag h-8 gap-1.5 rounded-full pl-2 pr-3 text-[13px]',
-                alert && 'bg-ink text-paper hover:bg-ink/90',
-              )}
+              className="no-drag h-8 gap-1.5 rounded-[10px] border-2 border-ink bg-signal px-3 font-bold text-ink shadow-[0_2px_0_0_#0C0C0C] hover:bg-signal/90"
               title="Done (d)"
               onClick={() => finish(strip.focusId!)}
             >
@@ -261,7 +292,7 @@ export function StripView({
             type="button"
             size="icon"
             variant="ghost"
-            className={cn('no-drag', ghost)}
+            className="no-drag h-8 w-8 rounded-[10px] border-2 border-paper/30"
             title="Add a task (n)"
             aria-label="Add a task"
             onClick={() => {
@@ -274,8 +305,8 @@ export function StripView({
         </>
       )}
 
-      <span className={cn('h-5 w-px shrink-0', alert ? 'bg-ink/20' : 'bg-paper/15')} aria-hidden />
-      <WindowControls onAct={onAct} canCollapse={false} expanded={false} tone={alert ? 'alert' : 'dark'} />
+      <span className="h-5 w-px shrink-0 bg-paper/15" aria-hidden />
+      <WindowControls onAct={onAct} canCollapse={false} expanded={false} tone="dark" />
     </div>
   )
 }

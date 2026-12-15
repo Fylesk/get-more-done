@@ -20,19 +20,18 @@ import {
   itemStatus,
   ledgerFor,
   loosePile,
-  orderedOpen,
   parkedToday,
   recentlyDone,
   ruleOptionsFromDebug,
   snoozeOptions,
 } from '@shared/urgency'
 import { pickDoneLine } from '@shared/doneLines'
-import { calendarDaysFrom, dateInputValue, dayKey, formatClock, fromDateAndTime, timeInputValue } from '@shared/time'
+import { addDays, calendarDaysFrom, dateInputValue, dayKey, endOfWorkday, formatClock, fromDateAndTime, timeInputValue } from '@shared/time'
 import {
   ArrowUpToLine,
   Bell,
   BellOff,
-  CalendarClock,
+  CalendarPlus,
   Check,
   CheckCheck,
   Clock,
@@ -75,7 +74,7 @@ type View = 'all' | Kind | 'assigned' | 'recurring' | 'done'
 const TABS: { id: View; label: string }[] = [
   { id: 'all', label: 'All' },
   ...KINDS.map((kind) => ({ id: kind, label: KIND_LABEL[kind] })),
-  { id: 'assigned', label: 'Assigned' },
+  { id: 'assigned', label: 'Delegated' },
   { id: 'recurring', label: 'Recurring' },
   { id: 'done', label: 'Done' },
 ]
@@ -133,7 +132,7 @@ function EmptyNote({
 }) {
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-paper/[0.06] text-paper/45">
+      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-paper/[0.06] text-paper/45">
         {kind ? <KindIcon kind={kind} size={18} strokeWidth={2} /> : Icon ? <Icon size={18} strokeWidth={2} aria-hidden /> : null}
       </span>
       <p className="max-w-[18rem] text-sm leading-relaxed text-paper/60">{children}</p>
@@ -170,6 +169,67 @@ function RowAction({
       <Icon size={15} strokeWidth={2.25} />
     </Button>
   )
+}
+
+function itemDeadline(item: Item): string | undefined {
+  if (item.kind === 'today') return item.cutoff
+  if (item.kind === 'short-fuse' || item.kind === 'loose') return item.dueAt
+  if (item.kind === 'objective') return item.targetDate
+  return undefined
+}
+
+function CommitInput({
+  type,
+  defaultValue,
+  ariaLabel,
+  className,
+  onCommit,
+  onCancel,
+}: {
+  type: 'time' | 'date' | 'datetime-local'
+  defaultValue: string
+  ariaLabel: string
+  className?: string
+  onCommit: (value: string) => void
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState(defaultValue)
+  const done = useRef(false)
+  function finish(next: string) {
+    if (done.current) return
+    done.current = true
+    onCommit(next)
+  }
+  return (
+    <input
+      type={type}
+      autoFocus
+      aria-label={ariaLabel}
+      value={value}
+      className={className}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => setValue(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          finish(value)
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          done.current = true
+          onCancel()
+        }
+      }}
+      onBlur={() => finish(value)}
+    />
+  )
+}
+
+function rewardMs(kind: Kind): number {
+  if (kind === 'objective') return 2180
+  if (kind === 'short-fuse') return 1760
+  if (kind === 'loose') return 1460
+  return 1560
 }
 
 function KindPicker({ current, onPick }: { current: Kind; onPick: (kind: Kind) => void }) {
@@ -239,10 +299,14 @@ export function PanelView({
   const { state, debug, trayOk } = host
   const rules = ruleOptionsFromDebug(debug)
   const groups = groupOpen(state.items)
-  const ordered = orderedOpen(state.items)
   const assigned = assignedItems(state.items)
+  const stripFocusId = KINDS.map((kind) => groups[kind][0]).find((item) => item)?.id
   const done = recentlyDone(state.items, now)
   const [view, setView] = useState<View>('all')
+  const [settings, setSettings] = useState(false)
+  const [updateNote, setUpdateNote] = useState<string | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [editFor, setEditFor] = useState<string | null>(null)
   const [dropOrder, setDropOrder] = useState<{ view: View; ids: string[] } | null>(null)
   const allVisual = [...KINDS.flatMap((section) => groups[section]), ...assigned]
   const base =
@@ -274,9 +338,9 @@ export function PanelView({
 
   const ledger = ledgerParts(state, now)
 
-  function queueExit(id: string, kind: ExitKind, action: Action) {
+  function queueExit(id: string, kind: ExitKind, action: Action, ms?: number) {
     if (exitingRef.current[id]) return
-    const ms = kind === 'done' ? 820 : kind === 'snooze' ? 220 : kind === 'cut' ? 240 : 180
+    const wait = ms ?? (kind === 'done' ? 560 : kind === 'snooze' ? 220 : kind === 'cut' ? 240 : 180)
     exitingRef.current = { ...exitingRef.current, [id]: kind }
     setExiting(exitingRef.current)
     window.setTimeout(() => {
@@ -285,7 +349,7 @@ export function PanelView({
       exitingRef.current = next
       setExiting(next)
       onAct(action)
-    }, ms)
+    }, wait)
   }
 
   function answerDone(id: string, fromNudge: boolean) {
@@ -300,8 +364,9 @@ export function PanelView({
       }, 180)
       return
     }
-    if (!cheerRef.current[id]) cheerRef.current[id] = pickDoneLine()
-    queueExit(id, 'done', { type: 'done', id })
+    const item = state.items.find((entry) => entry.id === id)
+    if (!cheerRef.current[id]) cheerRef.current[id] = pickDoneLine(item?.kind ?? 'today')
+    queueExit(id, 'done', { type: 'done', id }, rewardMs(item?.kind ?? 'today'))
   }
 
   function landStep(id: string, text?: string) {
@@ -457,16 +522,16 @@ export function PanelView({
     const selected = item.id === selectedId
     const exit = exiting[item.id]
     const choices = snoozeOptions(item.snoozeDay === dayKey(now) ? item.snoozesToday : 0, now, rules)
-    const onStrip = item.id === ordered[0]?.id
     return (
       <SortableRow
         key={item.id}
         id={item.id}
         disabled={!!exit}
         className={cn(
-          'group rounded-lg transition-colors',
-          selected ? 'bg-paper/[0.07]' : 'hover:bg-paper/[0.04]',
-          exit === 'done' && 'relative nag-done-exit',
+          'group border-b border-paper/15 transition-colors',
+          selected ? 'bg-paper/[0.06]' : 'hover:bg-paper/[0.04]',
+          item.id === stripFocusId && 'bg-signal/[0.08]',
+          exit === 'done' && `relative nag-done-exit nag-reward-${item.kind}`,
           exit === 'snooze' && 'nag-snooze-exit',
           exit === 'cut' && 'nag-row-collapse',
           exit === 'keep' && 'nag-keep-exit',
@@ -475,15 +540,15 @@ export function PanelView({
         {(dragging, handle) => (
         <>
         {exit === 'done' && (
-          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg bg-signal pr-4 text-ink">
+          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-2xl bg-paper pr-4 text-ink">
             <span className="text-[15px] font-semibold tracking-tight">{cheerRef.current[item.id]}</span>
           </div>
         )}
-        <div className="flex items-center gap-2 py-2 pl-1 pr-1.5" onClick={() => setSelectedId(item.id)}>
+        <div className="relative flex items-center gap-2 py-1 pl-1 pr-1.5" onClick={() => setSelectedId(item.id)}>
           <button
             type="button"
             className={cn(
-              'no-drag flex h-8 w-5 shrink-0 cursor-grab items-center justify-center text-paper/40 active:cursor-grabbing',
+              'no-drag flex h-7 w-5 shrink-0 cursor-grab items-center justify-center text-paper/40 active:cursor-grabbing',
               dragging ? 'text-signal opacity-100' : selected ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
             )}
             title="Drag to reorder"
@@ -498,40 +563,71 @@ export function PanelView({
             title="Done (x)"
             aria-label={`Done: ${item.text}`}
             className={cn(
-              'no-drag flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors',
-              exit === 'done'
-                ? 'border-signal bg-signal text-ink'
-                : 'border-paper/30 text-transparent hover:border-signal hover:bg-signal/10 hover:text-signal',
+              'no-drag flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] border-2 transition-colors',
+              exit === 'done' ? 'border-paper bg-paper text-ink' : 'border-paper/70 text-transparent hover:text-paper',
             )}
             onClick={(event) => {
               event.stopPropagation()
               answerDone(item.id, false)
             }}
           >
-            <Check size={13} strokeWidth={3} />
+            <Check size={12} strokeWidth={3} />
           </button>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <p
-                className={cn(
-                  'truncate text-[15px] font-medium leading-5',
-                  exit === 'done' && 'text-paper/50 line-through decoration-paper/30',
-                )}
-              >
-                {item.text}
-              </p>
-              {onStrip && (
-                <span className="flex shrink-0 items-center gap-1 rounded-full bg-signal/15 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-[0.12em] text-signal">
-                  <Pin size={9} strokeWidth={2.75} aria-hidden />
-                  ON STRIP
+          <div className={cn('min-w-0 flex-1', (selected || kindFor === item.id || assignFor === item.id || snoozeFor === item.id) && 'pr-36', 'group-hover:pr-36')}>
+            <div className="flex min-w-0 items-center gap-2">
+              {editFor === item.id ? (
+                <input
+                  autoFocus
+                  aria-label="Task name"
+                  defaultValue={item.text}
+                  maxLength={180}
+                  className="no-drag min-w-0 flex-1 bg-transparent text-[14px] font-medium leading-5 text-paper outline-none"
+                  onClick={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                    if (event.key === 'Escape') {
+                      event.currentTarget.dataset.cancel = '1'
+                      event.currentTarget.blur()
+                    }
+                  }}
+                  onBlur={(event) => {
+                    const cancel = event.currentTarget.dataset.cancel === '1'
+                    const text = event.currentTarget.value.trim()
+                    setEditFor(null)
+                    if (!cancel && text && text !== item.text) {
+                      onAct({ type: 'edit-item', id: item.id, text, kind: item.kind, deadline: itemDeadline(item) })
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  title="Edit name"
+                  className={cn(
+                    'no-drag min-w-0 truncate text-left font-mono text-[15px] font-medium leading-5',
+                    exit === 'done' && 'text-paper/50 line-through decoration-paper/30',
+                  )}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setSelectedId(item.id)
+                    setEditFor(item.id)
+                  }}
+                >
+                  {item.text}
+                </button>
+              )}
+              {item.id === stripFocusId && (
+                <span className="shrink-0 rounded-[6px] border-[1.5px] border-ink bg-signal px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-ink">
+                  Now
                 </span>
               )}
             </div>
             <p
               className={cn(
-                'mt-0.5 flex items-center gap-1.5 font-mono text-[11px] leading-4',
-                exit !== 'done' && item.rolledDays > 0 ? 'text-signal' : 'text-paper/50',
+                'flex items-center gap-1.5 text-[11px] leading-4 text-paper/45',
+                exit !== 'done' && item.rolledDays > 0 && 'text-signal',
               )}
             >
               {exit === 'done' ? (
@@ -539,42 +635,46 @@ export function PanelView({
               ) : (
                 <>
                   {cutoffFor === item.id && item.kind === 'today' && item.cutoff ? (
-                    <input
+                    <CommitInput
                       type="time"
-                      autoFocus
-                      aria-label="Cutoff"
+                      ariaLabel="Cutoff"
                       defaultValue={timeInputValue(new Date(item.cutoff))}
-                      className="no-drag h-6 w-28 rounded border border-signal bg-ink px-1 text-[11px] text-paper outline-none"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') setCutoffFor(null)
-                      }}
-                      onChange={(event) => {
-                        const next = fromDateAndTime(dateInputValue(new Date(item.cutoff!)), event.target.value)
-                        if (!next) return
-                        onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
+                      className="no-drag h-8 w-36 rounded-md border border-signal bg-ink px-2 text-sm text-paper outline-none"
+                      onCancel={() => setCutoffFor(null)}
+                      onCommit={(value) => {
+                        const next = fromDateAndTime(dateInputValue(new Date(item.cutoff!)), value)
+                        if (next) onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
                         setCutoffFor(null)
                       }}
                     />
                   ) : cutoffFor === item.id && item.kind === 'short-fuse' && item.dueAt ? (
-                    <input
-                      type="datetime-local"
-                      autoFocus
-                      aria-label="Due"
-                      defaultValue={`${dateInputValue(new Date(item.dueAt))}T${timeInputValue(new Date(item.dueAt))}`}
-                      className="no-drag h-6 w-44 rounded border border-signal bg-ink px-1 text-[11px] text-paper outline-none"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') setCutoffFor(null)
-                      }}
-                      onChange={(event) => {
-                        const next = new Date(event.target.value)
-                        if (!Number.isFinite(next.getTime())) return
-                        onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
+                    <CommitInput
+                      type="time"
+                      ariaLabel="Due"
+                      defaultValue={timeInputValue(new Date(item.dueAt))}
+                      className="no-drag h-8 w-36 rounded-md border border-signal bg-ink px-2 text-sm text-paper outline-none"
+                      onCancel={() => setCutoffFor(null)}
+                      onCommit={(value) => {
+                        const next = fromDateAndTime(dateInputValue(new Date(item.dueAt!)), value)
+                        if (next) onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
                         setCutoffFor(null)
                       }}
                     />
-                  ) : item.kind === 'today' || item.kind === 'short-fuse' ? (
+                  ) : cutoffFor === item.id && item.kind === 'loose' ? (
+                    <CommitInput
+                      type="datetime-local"
+                      ariaLabel="Deadline"
+                      defaultValue={`${dateInputValue(item.dueAt ? new Date(item.dueAt) : addDays(now, 7))}T${item.dueAt ? timeInputValue(new Date(item.dueAt)) : '18:00'}`}
+                      className="no-drag h-8 w-52 rounded-md border border-signal bg-ink px-2 text-sm text-paper outline-none"
+                      onCancel={() => setCutoffFor(null)}
+                      onCommit={(value) => {
+                        const [date, time] = value.split('T')
+                        const next = fromDateAndTime(date ?? '', time ?? '18:00')
+                        if (next) onAct({ type: 'set-cutoff', id: item.id, at: next.toISOString() })
+                        setCutoffFor(null)
+                      }}
+                    />
+                  ) : item.kind === 'today' || item.kind === 'short-fuse' || item.kind === 'loose' ? (
                     <button
                       type="button"
                       className="no-drag flex min-w-0 items-center gap-1.5 text-left underline decoration-transparent underline-offset-2 hover:decoration-current"
@@ -592,16 +692,39 @@ export function PanelView({
                 </>
               )}
             </p>
-            {intakeId === item.id && <p className="font-mono text-[11px] text-paper/55">→ TODAY</p>}
+            {intakeId === item.id && <p className="text-[11px] text-paper/55">→ TODAY</p>}
             {item.consequence && (
               <p className="mt-0.5 text-[12px] leading-4 text-paper/45">If this slips: {item.consequence}</p>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div
+            className={cn(
+              'absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-full bg-ink/95 pl-2 transition-opacity',
+              selected || assignFor === item.id || kindFor === item.id || snoozeFor === item.id
+                ? 'opacity-100'
+                : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+            )}
+          >
+            <RowAction
+              icon={Clock}
+              label="Snooze (s)"
+              active={snoozeFor === item.id}
+              onClick={() => {
+                setAssignFor(null)
+                setKindFor(null)
+                setSnoozeFor(snoozeFor === item.id ? null : item.id)
+              }}
+            />
+            {item.kind === 'today' && (
+              <RowAction icon={CalendarPlus} label="Push to Tomorrow" onClick={() => onAct({ type: 'push-tomorrow', id: item.id })} />
+            )}
+            {item.kind === 'objective' && item.nextStep && (
+              <RowAction icon={ArrowUpToLine} label="Put the next step on Today" onClick={() => landStep(item.id)} />
+            )}
             <RowAction
               icon={UserRoundPlus}
-              label="Assign to someone"
+              label="Delegate"
               active={assignFor === item.id}
               onClick={() => {
                 setSnoozeFor(null)
@@ -627,22 +750,6 @@ export function PanelView({
             >
               <KindIcon kind={item.kind} size={15} strokeWidth={2.25} />
             </Button>
-            {item.kind === 'objective' && item.nextStep && (
-              <RowAction icon={ArrowUpToLine} label="Put the next step on Today" onClick={() => landStep(item.id)} />
-            )}
-            {canRoll(item, now) && (
-              <RowAction icon={CalendarClock} label="Roll to tomorrow (r)" onClick={() => onAct({ type: 'roll', id: item.id })} />
-            )}
-            <RowAction
-              icon={Clock}
-              label="Snooze (s)"
-              active={snoozeFor === item.id}
-              onClick={() => {
-                setAssignFor(null)
-                setKindFor(null)
-                setSnoozeFor(snoozeFor === item.id ? null : item.id)
-              }}
-            />
             <RowAction
               icon={Trash2}
               label="Delete"
@@ -723,33 +830,41 @@ export function PanelView({
       <li
         key={item.id}
         className={cn(
-          'relative overflow-hidden rounded-lg border px-2 py-2',
-          due ? 'border-signal/65 bg-signal/[0.07]' : 'border-paper/10 bg-paper/[0.035]',
-          exit === 'done' && 'nag-done-exit',
+          'group relative overflow-hidden rounded-2xl px-2 py-1',
+          due ? 'bg-signal/[0.07]' : 'hover:bg-paper/[0.04]',
+          exit === 'done' && `nag-done-exit nag-reward-${item.kind}`,
         )}
       >
         {exit === 'done' && (
-          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg bg-signal pr-4 text-ink">
+          <div className="nag-done-banner pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-2xl bg-paper pr-4 text-ink">
             <span className="text-[15px] font-semibold tracking-tight">{cheerRef.current[item.id]}</span>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="relative flex items-center gap-2">
           <button
             type="button"
             title="Done"
             aria-label={`Done: ${item.text}`}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-paper/30 text-transparent transition-colors hover:border-signal hover:bg-signal/10 hover:text-signal"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-2xl border-2 border-paper/30 text-transparent transition-colors hover:border-signal hover:bg-signal/10 hover:text-signal"
             onClick={() => answerDone(item.id, false)}
           >
             <Check size={13} strokeWidth={3} />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium">{item.text}</p>
-            <p className={cn('mt-0.5 flex items-center gap-1.5 font-mono text-[11px]', due ? 'text-signal' : 'text-paper/50')}>
+          <div className={cn('min-w-0 flex-1', (assignFor === item.id || kindFor === item.id) && 'pr-28', 'group-hover:pr-28')}>
+            <p className="truncate text-[14px] font-medium">{item.text}</p>
+            <p className={cn('flex items-center gap-1.5 text-[11px]', due ? 'text-signal' : 'text-paper/45')}>
               <UserRoundPlus size={11} strokeWidth={2.25} />
               {followUpStatus(item, now)}
             </p>
           </div>
+          <div
+            className={cn(
+              'absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-full bg-ink/95 pl-2 transition-opacity',
+              assignFor === item.id || kindFor === item.id
+                ? 'opacity-100'
+                : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+            )}
+          >
           <RowAction
             icon={MessageCircle}
             label={due ? 'Followed up — set the next reminder' : 'Change follow-up time'}
@@ -781,6 +896,7 @@ export function PanelView({
             className="hover:text-signal"
             onClick={() => queueExit(item.id, 'cut', { type: 'delete', id: item.id })}
           />
+          </div>
         </div>
         {kindFor === item.id && (
           <div className="pl-1">
@@ -812,12 +928,16 @@ export function PanelView({
 
   return (
     <div className="flex h-full flex-col bg-ink text-paper">
-      <header className="drag flex items-center justify-between gap-2 border-b border-paper/10 py-2 pl-3 pr-2">
-        <Mark size={26} />
-        <div className="min-w-0 flex-1">
-          <span className="text-[13px] font-semibold tracking-[0.02em]">Work Nag</span>
+      <header className="drag flex items-center justify-between gap-3 border-b-2 border-paper/20 py-3 pl-4 pr-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex items-center gap-2.5">
+            <Mark size={28} />
+            <span className="font-display text-[20px] font-black uppercase leading-none tracking-[-0.02em]">
+              GET IT DONE<span className="text-signal">.</span>
+            </span>
+          </div>
           {ledger && (
-            <p className="truncate font-mono text-[10px] leading-4 tracking-wide text-paper/55">
+            <p className="truncate pl-[38px] font-mono text-[10px] leading-4 tracking-wide text-paper/55">
               <CountTick token={ledger.map((part) => part.text).join('|')}>
                 {ledger.map((part, index) => (
                   <span key={part.text}>
@@ -834,7 +954,7 @@ export function PanelView({
             type="button"
             size="sm"
             variant={state.meetingMute ? 'default' : 'ghost'}
-            className="no-drag h-7 max-w-[13rem] gap-1.5 rounded-full px-2.5"
+            className="no-drag h-7 max-w-[13rem] gap-1.5 rounded-2xl px-2.5"
             title={
               state.muteSource === 'auto'
                 ? `Muted because: ${state.muteNote ?? 'mic or camera in use'}. Click to unmute for this call (m).`
@@ -856,15 +976,110 @@ export function PanelView({
             </span>
           </Button>
           <span className="h-5 w-px bg-paper/15" aria-hidden />
-          <WindowControls onAct={onAct} canCollapse={collapsible} expanded />
+          <WindowControls
+            onAct={onAct}
+            canCollapse={collapsible}
+            expanded
+            settingsOpen={settings}
+            onSettings={() => setSettings((open) => !open)}
+          />
         </div>
       </header>
 
-      {host.loadError && <p className="no-drag border-b border-signal px-3 py-2 text-sm text-signal">{host.loadError}</p>}
+      {settings ? (
+        <div className="no-drag min-h-0 flex-1 overflow-y-auto px-3 py-4">
+          <h2 className="text-sm font-semibold">Settings</h2>
+          <p className="mt-1 text-xs text-paper/55">Looks and behavior. The list stays put.</p>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-paper/10 px-3 py-2 text-left text-sm hover:bg-paper/5"
+              onClick={() => onAct({ type: 'set-autostart', on: !state.autostart })}
+            >
+              <span>Starts at logon</span>
+              <span className={state.autostart ? 'text-paper' : 'text-paper/45'}>{state.autostart ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              type="button"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-paper/10 px-3 py-2 text-left text-sm hover:bg-paper/5"
+              title="Turn meeting mute on while the mic or camera is in use"
+              onClick={() => onAct({ type: 'set-auto-mute', on: !state.autoMute })}
+            >
+              <span>Mute when the mic or camera is in use</span>
+              <span className={state.autoMute ? 'text-paper' : 'text-paper/45'}>{state.autoMute ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              type="button"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-paper/10 px-3 py-2 text-left text-sm hover:bg-paper/5"
+              onClick={() => onAct({ type: 'set-business-days', on: state.businessDays === false })}
+            >
+              <span>Tomorrow skips weekends</span>
+              <span className={state.businessDays !== false ? 'text-paper' : 'text-paper/45'}>
+                {state.businessDays !== false ? 'On' : 'Off'}
+              </span>
+            </button>
+            <div className="rounded-2xl border border-paper/10 px-3 py-2">
+              <p className="text-sm">Appearance</p>
+              <div className="mt-2 flex gap-1">
+                {(
+                  [
+                    ['dark', 'Dark'],
+                    ['light', 'Light'],
+                    ['system', 'Match PC'],
+                  ] as const
+                ).map(([theme, label]) => (
+                  <button
+                    key={theme}
+                    type="button"
+                    aria-pressed={state.theme === theme}
+                    className={cn(
+                      'rounded-md px-2 py-1 text-xs',
+                      state.theme === theme ? 'bg-signal text-ink' : 'text-paper/60 hover:bg-paper/5',
+                    )}
+                    onClick={() => onAct({ type: 'set-theme', theme })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="rounded-2xl border border-paper/10 px-3 py-2 text-left text-sm hover:bg-paper/5 disabled:opacity-60"
+              disabled={checkingUpdate}
+              onClick={() => {
+                setCheckingUpdate(true)
+                setUpdateNote(null)
+                void window.nag
+                  .checkUpdate()
+                  .then((text) => setUpdateNote(text))
+                  .catch((error: unknown) => setUpdateNote(error instanceof Error ? error.message : 'Update failed.'))
+                  .finally(() => setCheckingUpdate(false))
+              }}
+            >
+              {checkingUpdate ? 'Checking…' : 'Check for an update'}
+            </button>
+            {updateNote ? <p className="px-1 text-xs text-paper/70">{updateNote}</p> : null}
+            <div className="rounded-2xl border border-paper/10 px-3 py-2">
+              <p className="text-sm">Shortcuts</p>
+              <p className="mt-1 text-xs leading-5 text-paper/55">
+                {HOTKEY_LABEL} opens the list. Drag to sort. [ ] switches tabs. x marks done. Delete removes a task. s snoozes.
+              </p>
+            </div>
+            {!trayOk && (
+              <button type="button" className="rounded-2xl border border-signal px-3 py-2 text-left text-sm text-signal" onClick={() => onAct({ type: 'quit' })}>
+                Quit
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
 
-      {!nudge && <FlashBar flash={state.flash} />}
+      {!settings && host.loadError && <p className="no-drag border-b border-signal px-3 py-2 text-sm text-signal">{host.loadError}</p>}
 
-      {nudge ? (
+      {!settings && !nudge && <FlashBar flash={state.flash} />}
+
+      {settings ? null : nudge ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <NudgeView
             nudge={nudge}
@@ -886,18 +1101,18 @@ export function PanelView({
       ) : (
         <>
           {morning && (
-            <div className="no-drag mx-3 mt-2 flex items-center justify-between gap-3 rounded-lg bg-paper/[0.06] py-2 pl-3 pr-2">
+            <div className="no-drag mx-3 mt-2 flex items-center justify-between gap-3 rounded-2xl bg-paper/[0.06] py-2 pl-3 pr-2">
               <p className="flex items-center gap-2 text-sm">
                 <KindIcon kind="today" size={15} strokeWidth={2.25} className="text-signal" />
                 Morning. Look once.
               </p>
-              <Button size="sm" className="h-7 gap-1.5 rounded-full" onClick={() => onAct({ type: 'ack-morning' })}>
+              <Button size="sm" className="h-7 gap-1.5 rounded-2xl" onClick={() => onAct({ type: 'ack-morning' })}>
                 <Check size={14} strokeWidth={2.75} />
                 I've seen it
               </Button>
             </div>
           )}
-          <nav className="no-drag mx-3 mt-2 grid grid-cols-8 gap-0.5 rounded-lg bg-paper/[0.05] p-1" aria-label="Show">
+          <nav className="no-drag mx-3 mt-2 grid grid-cols-4 gap-1" aria-label="Show">
             {TABS.map((tab) => {
               const active = tab.id === view
               return (
@@ -908,17 +1123,15 @@ export function PanelView({
                   title={`${tab.label} ([ ])`}
                   onClick={() => setView(tab.id)}
                   className={cn(
-                    'flex min-w-0 flex-col items-center gap-1 rounded-md py-1.5 text-[10px] font-medium transition-colors',
-                    active ? 'bg-ink text-paper shadow-[0_0_0_1px_rgba(243,236,223,0.12)]' : 'text-paper/50 hover:bg-paper/[0.06] hover:text-paper',
+                    'flex min-w-0 items-center justify-center gap-1 rounded-[9px] border-[1.5px] px-1.5 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.06em] transition-colors',
+                    active ? 'border-paper bg-paper text-ink' : 'border-transparent text-paper/55 hover:border-paper/30 hover:text-paper',
                   )}
                 >
-                  <span className="flex items-center gap-1">
-                    <TabIcon view={tab.id} className={active ? 'text-signal' : undefined} />
-                    <CountTick token={counts[tab.id]} className="font-mono text-[13px] leading-none">
-                      {counts[tab.id]}
-                    </CountTick>
-                  </span>
-                  <span className="max-w-full truncate">{tab.label}</span>
+                  <TabIcon view={tab.id} className={active ? 'text-ink' : undefined} />
+                  <span className="truncate">{tab.label}</span>
+                  <CountTick token={counts[tab.id]} className="font-mono text-[10px] leading-none opacity-70">
+                    {counts[tab.id]}
+                  </CountTick>
                 </button>
               )
             })}
@@ -938,18 +1151,20 @@ export function PanelView({
               ) : (
                 <ul>
                   {done.map((item) => (
-                    <li key={item.id} className="group flex items-center gap-2 rounded-lg py-2 pl-7 pr-1.5 hover:bg-paper/[0.04]">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-signal text-ink" aria-hidden>
-                        <Check size={13} strokeWidth={3} />
+                    <li key={item.id} className="group relative flex items-center gap-2 rounded-2xl py-1 pl-7 pr-1.5 hover:bg-paper/[0.04]">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-paper/15 text-paper/70" aria-hidden>
+                        <Check size={12} strokeWidth={3} />
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[15px] leading-5 text-paper/55 line-through decoration-paper/25">{item.text}</p>
-                        <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] leading-4 text-paper/40">
+                      <div className="min-w-0 flex-1 group-hover:pr-8">
+                        <p className="truncate text-[14px] leading-5 text-paper/55 line-through decoration-paper/25">{item.text}</p>
+                        <p className="flex items-center gap-1.5 text-[11px] leading-4 text-paper/40">
                           <KindIcon kind={item.kind} size={11} strokeWidth={2.25} />
                           {doneWhen(item, now)}
                         </p>
                       </div>
-                      <RowAction icon={Undo2} label="Undo" onClick={() => onAct({ type: 'undo-done', id: item.id })} />
+                      <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <RowAction icon={Undo2} label="Undo" onClick={() => onAct({ type: 'undo-done', id: item.id })} />
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -989,7 +1204,7 @@ export function PanelView({
                     <section>
                       <h2 className="mb-1 flex items-center gap-2 px-2 font-mono text-[11px] tracking-[0.14em] text-paper/45">
                         <UserRoundPlus size={12} strokeWidth={2.25} />
-                        Assigned
+                        Delegated
                         <span className="text-paper/30">{assigned.length}</span>
                       </h2>
                       <ul className="flex flex-col gap-1">{assigned.map(renderAssigned)}</ul>
@@ -1000,7 +1215,7 @@ export function PanelView({
             ) : flat.length === 0 ? (
               <EmptyNote icon={view === 'assigned' ? UserRoundPlus : undefined} kind={view === 'assigned' ? undefined : view}>
                 {view === 'assigned'
-                  ? 'Nothing is with someone else.'
+                  ? 'Nothing is delegated.'
                   : `No open ${TABS.find((tab) => tab.id === view)?.label.toLowerCase()} items.`}
               </EmptyNote>
             ) : view === 'assigned' ? (
@@ -1016,6 +1231,7 @@ export function PanelView({
           {view !== 'recurring' && (
             <Composer
               now={now}
+              businessDays={state.businessDays !== false}
               kind={kind}
               onKind={setKind}
               inputRef={inputRef}
@@ -1024,36 +1240,6 @@ export function PanelView({
           )}
         </>
       )}
-
-      <footer className="no-drag flex items-center justify-between gap-2 border-t border-paper/10 px-3 py-1.5 font-mono text-[10px] tracking-wide text-paper/40">
-        <span className="truncate">
-          {nudge
-            ? 'd done · r roll · 1–4 snooze'
-            : morning
-              ? "Look once, then I've seen it"
-              : `${HOTKEY_LABEL} · drag to sort · [ ] tabs · x done · del delete · s snooze`}
-        </span>
-        <span className="flex shrink-0 items-center gap-2">
-          {debug && <span className="text-signal">DEBUG</span>}
-          <button
-            type="button"
-            className="flex items-center gap-1 hover:text-paper"
-            title="Turn meeting mute on while the mic or camera is in use"
-            onClick={() => onAct({ type: 'set-auto-mute', on: !state.autoMute })}
-          >
-            <Mic size={11} strokeWidth={2.25} aria-hidden />
-            {state.autoMute ? 'Auto mute' : 'Auto mute off'}
-          </button>
-          <button type="button" className="hover:text-paper" onClick={() => onAct({ type: 'set-autostart', on: !state.autostart })}>
-            {state.autostart ? 'Starts at logon' : 'Logon off'}
-          </button>
-          {!trayOk && (
-            <button type="button" className="text-signal hover:text-paper" onClick={() => onAct({ type: 'quit' })}>
-              Quit
-            </button>
-          )}
-        </span>
-      </footer>
     </div>
   )
 }

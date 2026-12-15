@@ -9,15 +9,17 @@ import {
   globalShortcut,
   ipcMain,
   nativeImage,
+  nativeTheme,
   Notification,
   screen,
   shell,
   type NativeImage,
 } from 'electron'
-import { HOTKEY, IPC, type Action, type DeviceUse, type HostSnapshot, type ModalPlan } from '../shared/types'
+import { HOTKEY, IPC, type Action, type DeviceUse, type HostSnapshot, type ModalPlan, type ThemeChoice } from '../shared/types'
 import { applyDeviceUse, appsUsingDevice, CONSENT_STORE } from '../shared/devices'
 import {
   applyAction,
+  alignOpenDeadlines,
   canCollapse,
   emptyState,
   evaluate,
@@ -39,8 +41,9 @@ import { readState, writeState } from './store'
 import { installUpdateIfReady } from './self-update'
 import designTokens from '../../design/tokens.json'
 
-const WIDTH = 520
-const STRIP_H = 68
+const STRIP_W = 520
+const PANEL_W = 680
+const STRIP_H = 76
 const PANEL_H = 780
 
 const debug = process.argv.includes('--debug') || process.env.WORK_NAG_DEBUG === '1'
@@ -137,18 +140,19 @@ function yank(): void {
 
 function layout(): void {
   if (!win || win.isDestroyed()) return
+  const width = expanded ? PANEL_W : STRIP_W
   const height = expanded ? PANEL_H : STRIP_H
   const current = win.getBounds()
   const display = screen.getDisplayMatching(current)
   const area = display.workArea
-  let x = current.x
+  let x = expanded ? current.x : area.x + area.width - width
   let y = current.y
   if (x < area.x) x = area.x
   if (y < area.y) y = area.y
-  if (x + WIDTH > area.x + area.width) x = area.x + area.width - WIDTH
+  if (x + width > area.x + area.width) x = area.x + area.width - width
   if (y + height > area.y + area.height) y = area.y + area.height - height
   programmatic = true
-  win.setBounds({ x, y, width: WIDTH, height })
+  win.setBounds({ x, y, width, height })
   programmatic = false
 }
 
@@ -248,7 +252,8 @@ function showToast(plan: ModalPlan, now: Date): void {
 function tick(): void {
   const now = new Date()
   const opts = ruleOptionsFromDebug(debug)
-  const recurring = materializeRecurring(state, now)
+  const aligned = alignOpenDeadlines(state, now)
+  const recurring = materializeRecurring(aligned, now)
   const next = reconcile(recurring)
   if (next !== state) {
     state = next
@@ -279,9 +284,6 @@ function tick(): void {
 
   if (isMorningPending(state, now) && morningFor !== dayKey(now) && !view) {
     morningFor = dayKey(now)
-    expanded = true
-    layout()
-    yank()
     console.log('morning:open')
     broadcast()
   }
@@ -457,14 +459,14 @@ function rebuildTray(): void {
     },
   ])
   tray.setContextMenu(menu)
-  tray.setToolTip('Work Nag')
+  tray.setToolTip('Get it done')
 }
 
 function createTray(): void {
   try {
     const image = iconImage().resize({ width: 16, height: 16 })
     tray = new Tray(image.isEmpty() ? iconImage() : image)
-    tray.on('click', () => setExpanded(true))
+    tray.on('click', () => showStrip())
     trayOk = true
     rebuildTray()
   } catch (error) {
@@ -481,23 +483,34 @@ function placeWindow(): void {
   if (!display && saved) display = screen.getDisplayNearestPoint({ x: saved.x, y: saved.y })
   if (!display) display = screen.getPrimaryDisplay()
   const area = display.workArea
-  let x = saved && display.id === (saved.displayId || display.id) ? saved.x : Math.round(area.x + (area.width - WIDTH) / 2)
-  let y = saved && display.id === (saved.displayId || display.id) ? saved.y : area.y + 16
-  if (!saved) {
-    x = Math.round(area.x + (area.width - WIDTH) / 2)
-    y = area.y + 16
-  }
-  x = Math.min(Math.max(x, area.x), area.x + area.width - WIDTH)
-  y = Math.min(Math.max(y, area.y), area.y + area.height - STRIP_H)
+  const width = expanded ? PANEL_W : STRIP_W
+  const height = expanded ? PANEL_H : STRIP_H
+  let x = area.x + area.width - width
+  let y = saved ? saved.y : area.y + 16
+  x = Math.min(Math.max(x, area.x), area.x + area.width - width)
+  y = Math.min(Math.max(y, area.y), area.y + area.height - height)
   programmatic = true
-  win.setBounds({ x, y, width: WIDTH, height: expanded ? PANEL_H : STRIP_H })
+  win.setBounds({ x, y, width, height: expanded ? PANEL_H : STRIP_H })
   programmatic = false
+}
+
+function showStrip(): void {
+  expanded = false
+  placeWindow()
+  yank()
+  broadcast()
+}
+
+function windowColor(theme: ThemeChoice): string {
+  if (theme === 'light') return '#e9e7e2'
+  if (theme === 'dark') return '#0c0c0c'
+  return nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#e9e7e2'
 }
 
 function createWindow(): void {
   const icon = iconImage()
   win = new BrowserWindow({
-    width: WIDTH,
+    width: STRIP_W,
     height: STRIP_H,
     frame: false,
     transparent: false,
@@ -506,11 +519,11 @@ function createWindow(): void {
     resizable: false,
     maximizable: false,
     minimizable: true,
-    title: 'Work Nag',
+    title: 'Get it done',
     fullscreenable: false,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: designTokens.colors.ink,
+    backgroundColor: windowColor(state.theme),
     hasShadow: true,
     icon: icon.isEmpty() ? undefined : icon,
     webPreferences: {
@@ -572,6 +585,7 @@ function handleAction(action: Action): HostSnapshot {
     layout()
   }
   if (action.type === 'set-autostart') applyAutostart(action.on)
+  if (action.type === 'set-theme') win?.setBackgroundColor(windowColor(action.theme))
   if (action.type === 'toggle-mute' || action.type === 'set-auto-mute') {
     afterMuteChange()
     if (action.type === 'set-auto-mute') void pollDevices()
@@ -630,7 +644,7 @@ async function runShots(dir: string): Promise<void> {
   console.log('SHOTS_DONE', plan.reason)
 }
 
-app.on('second-instance', () => setExpanded(true))
+app.on('second-instance', () => showStrip())
 app.on('before-quit', () => {
   quitting = true
 })
@@ -647,17 +661,16 @@ function quitForUpdate(): void {
   app.quit()
 }
 
+function updateMessage(result: { action: string; detail?: string }): string {
+  if (result.action === 'updated') return `Installing ${result.detail}. Get it done will reopen.`
+  if (result.action === 'current') return `Already running ${result.detail}.`
+  if (result.action === 'waiting') return result.detail ?? 'The update is still syncing.'
+  return result.detail ?? 'No update folder found.'
+}
+
 function reportUpdate(result: { action: string; detail?: string }, manual: boolean): void {
-  const body =
-    result.action === 'updated'
-      ? `Installing ${result.detail}. Work Nag will reopen.`
-      : result.action === 'current'
-        ? `Already running ${result.detail}.`
-        : result.action === 'waiting'
-          ? (result.detail ?? 'The update is still syncing.')
-          : (result.detail ?? 'No update folder found.')
   if (!manual && result.action !== 'updated') return
-  if (Notification.isSupported()) new Notification({ title: 'Work Nag', body }).show()
+  if (Notification.isSupported()) new Notification({ title: 'Get it done', body: updateMessage(result) }).show()
 }
 
 if (gotLock) app.whenReady().then(async () => {
@@ -674,7 +687,7 @@ if (gotLock) app.whenReady().then(async () => {
     loadError = undefined
     persist()
   }
-  state = materializeRecurring(state, new Date())
+  state = alignOpenDeadlines(materializeRecurring(state, new Date()), new Date())
   persist()
   console.log('data', dataFile)
   applyAutostart(state.autostart)
@@ -691,6 +704,12 @@ if (gotLock) app.whenReady().then(async () => {
   ipcMain.handle(IPC.act, (_event, action: unknown) => {
     if (!isAction(action)) return snapshot()
     return handleAction(action)
+  })
+  ipcMain.handle(IPC.checkUpdate, async () => {
+    const result = await installUpdateIfReady(quitForUpdate)
+    const body = updateMessage(result)
+    reportUpdate(result, true)
+    return body
   })
 
   win?.once('ready-to-show', () => {

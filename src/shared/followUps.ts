@@ -25,7 +25,7 @@ export function followUpStage(item: Item, now: Date): FollowUpStage {
 }
 
 export function followUpStatus(item: Item, now: Date): string {
-  if (!item.followUpAt) return 'assigned'
+  if (!item.followUpAt) return 'delegated'
   const due = new Date(item.followUpAt)
   return followUpStage(item, now) === 'due' ? 'follow up now' : `follow up ${formatDue(due, now)}`
 }

@@ -25,12 +25,15 @@ import {
   formatClock,
   formatDue,
   formatWait,
+  isWeekend,
   LUNCH_HOUR,
   LUNCH_MINUTE,
   MORNING_HOUR,
   MORNING_MINUTE,
+  nextOpenDay,
   sampleCutoff,
 } from './time'
+import { KINDS } from './types'
 import { isAssigned, nextFollowUps } from './followUps'
 import { createRecurringTemplate, normalizeRecurring } from './recurring'
 
@@ -57,6 +60,8 @@ export function emptyState(): PersistedState {
     meetingMute: false,
     autostart: true,
     autoMute: true,
+    businessDays: true,
+    theme: 'dark',
     pruneSnoozes: 0,
     recurring: [],
   }
@@ -120,8 +125,43 @@ function shortFuseTiming(item: Item, now: Date): 'overdue' | 'inside-24h' | 'lat
   return 'later'
 }
 
+function focusInstant(item: Item): string | undefined {
+  if (item.kind === 'today') return item.cutoff
+  if (item.kind === 'short-fuse' || item.kind === 'loose') return item.dueAt
+  return item.targetDate
+}
+
+function stripAside(item: Item, now: Date): string | undefined {
+  const snoozes = item.snoozeDay === dayKey(now) ? item.snoozesToday : 0
+  if (snoozes >= 4) return 'Parked four times. Still here.'
+  if (snoozes === 3) return 'Snoozed three times today.'
+  if (snoozes === 2) return 'Snoozed twice. Still yours.'
+  if (snoozes === 1) return 'Snoozed once today.'
+  if (item.rolledDays >= 2) return `Rolled ${item.rolledDays} days. Same task.`
+  if (item.rolledDays === 1) return 'Rolled once. Finish it.'
+  const iso = focusInstant(item)
+  if (!iso) return undefined
+  const due = new Date(iso)
+  if (!Number.isFinite(due.getTime())) return undefined
+  if (calendarDaysFrom(now, due) < 0 || due.getTime() < now.getTime()) return 'Past the deadline.'
+  return undefined
+}
+
+function clockLabel(iso: string | undefined, now: Date): string | undefined {
+  if (!iso) return undefined
+  const due = new Date(iso)
+  if (!Number.isFinite(due.getTime())) return undefined
+  const clock = `${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`
+  const days = calendarDaysFrom(now, due)
+  if (days < 0) return `late ${clock}`
+  if (days === 0) return clock
+  if (days === 1) return `tom ${clock}`
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][due.getDay()]
+  return `${weekday} ${clock}`
+}
+
 export function buildStrip(state: PersistedState, now: Date, alert = false): StripModel {
-  const todayCount = openItems(state.items).filter((item) => item.kind === 'today').length
+  const todayCount = openItems(state.items).length
   const fuses = openItems(state.items).filter((item) => item.kind === 'short-fuse')
   const overdue = fuses
     .filter((item) => shortFuseTiming(item, now) === 'overdue')
@@ -131,31 +171,20 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
     .sort((a, b) => urgencyScore(b, now) - urgencyScore(a, now))
   const hotFuse = overdue.length > 0 || inside.length > 0
 
-  const top = orderedOpen(state.items)[0]
+  const top = KINDS.map((kind) => groupOpen(state.items)[kind][0]).find((item) => item !== undefined)
   const followUps = nextFollowUps(state.items, now)
   let line = 'Nothing that can hurt you today.'
   let focusId: string | undefined
+  let focusWhen = top ? clockLabel(focusInstant(top), now) : undefined
   if (top) {
     focusId = top.id
-    const timing = shortFuseTiming(top, now)
-    if (timing === 'overdue') line = `${top.text} is overdue.`
-    else if (timing === 'inside-24h') line = `${top.text} is due inside a day.`
-    else if (top.kind === 'today' && top.rolledDays > 0) {
-      line = `${top.text} · rolled ${top.rolledDays} ${top.rolledDays === 1 ? 'day' : 'days'}`
-    } else line = top.text
+    line = top.text
   }
 
   const finishedToday = state.dayLedger?.day === dayKey(now) ? state.dayLedger.finished : 0
   if (!top && !alert && finishedToday > 0) line = 'Nothing on Today.'
-  let followUpId: string | undefined
-  let secondaryLine: string | undefined
-  if (followUps.due) {
-    line = `Follow up: ${followUps.due.text}`
-    focusId = undefined
-    followUpId = followUps.due.id
-  } else if (followUps.soon) {
-    secondaryLine = `Follow up soon: ${followUps.soon.text}`
-  }
+  const followUpId = followUps.due?.id
+  const secondaryLine = top ? stripAside(top, now) : undefined
 
   return {
     todayCount,
@@ -168,6 +197,8 @@ export function buildStrip(state: PersistedState, now: Date, alert = false): Str
     meetingMute: state.meetingMute,
     muteNote: state.meetingMute && state.muteSource === 'auto' ? state.muteNote : undefined,
     hotFuse,
+    focusKind: top?.kind,
+    focusWhen,
   }
 }
 
@@ -522,9 +553,11 @@ export function itemStatus(item: Item, now: Date): string {
   if (item.kind === 'loose') {
     if (item.keptAt) return 'kept on purpose'
     const days = calendarDaysFrom(new Date(item.createdAt), now)
-    if (days <= 0) return 'added today'
-    if (days === 1) return 'sitting 1 day'
-    return `sitting ${days} days`
+    const sitting = days <= 0 ? 'added today' : days === 1 ? 'sitting 1 day' : `sitting ${days} days`
+    if (!item.dueAt) return sitting
+    const due = new Date(item.dueAt)
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    return `by ${due.getDate()} ${months[due.getMonth()]} ${formatClock(due)} · ${sitting}`
   }
   if (item.kind === 'objective') {
     const target = item.targetDate ? formatDue(new Date(item.targetDate), now) : 'no target'
@@ -785,7 +818,7 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
     case 'make-today':
       return setKind(state, action.id, 'today', now)
     case 'set-kind':
-      return setKind(state, action.id, action.kind, now)
+      return alignOpenDeadlines(setKind(state, action.id, action.kind, now), now)
     case 'ack-morning':
       return { ...state, lastMorningAckDate: dayKey(now) }
     case 'toggle-mute':
@@ -809,6 +842,14 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
         autoMuteHeld: undefined,
         ...(state.muteSource === 'auto' ? { meetingMute: false, muteSource: undefined, muteNote: undefined } : {}),
       }
+    case 'set-business-days':
+      return alignOpenDeadlines({ ...state, businessDays: action.on }, now)
+    case 'set-theme':
+      return { ...state, theme: action.theme }
+    case 'push-tomorrow':
+      return pushTomorrow(state, action.id, now)
+    case 'edit-item':
+      return editItem(state, action, now)
     case 'set-next-step':
       return {
         ...state,
@@ -847,10 +888,111 @@ export function applyAction(state: PersistedState, action: DataAction, now: Date
     case 'delete-recurring':
       return { ...state, recurring: state.recurring.filter((template) => template.id !== action.id) }
     case 'set-cutoff':
-      return setCutoff(state, action.id, action.at)
+      return alignOpenDeadlines(setCutoff(state, action.id, action.at), now)
     default:
       return state
   }
+}
+
+function snapDeadline(when: Date, now: Date, businessDays: boolean): Date {
+  if (!businessDays || calendarDaysFrom(now, when) <= 0 || !isWeekend(when)) return when
+  let moved = when
+  while (isWeekend(moved)) moved = addDays(moved, 1)
+  return new Date(moved.getFullYear(), moved.getMonth(), moved.getDate(), when.getHours(), when.getMinutes(), 0, 0)
+}
+
+/** Move open Today and Tomorrow tasks to the bucket their deadline falls in. */
+export function alignOpenDeadlines(state: PersistedState, now: Date): PersistedState {
+  const businessDays = state.businessDays !== false
+  let changed = false
+  const items = state.items.map((item) => {
+    if (item.doneAt || isAssigned(item)) return item
+    if (item.kind !== 'today' && item.kind !== 'short-fuse') return item
+    const raw = item.kind === 'today' ? item.cutoff : item.dueAt
+    if (!raw) return item
+    const when = new Date(raw)
+    if (!Number.isFinite(when.getTime())) return item
+    const deadline = snapDeadline(when, now, businessDays)
+    const iso = deadline.toISOString()
+    if (calendarDaysFrom(now, deadline) <= 0) {
+      if (item.kind === 'today' && item.cutoff === iso && !item.dueAt) return item
+      changed = true
+      return {
+        ...item,
+        kind: 'today' as const,
+        cutoff: iso,
+        dueAt: undefined,
+        sectionRank: item.kind === 'today' ? item.sectionRank : sectionRankOnTop(state.items, 'today'),
+      }
+    }
+    if (item.kind === 'short-fuse' && item.dueAt === iso && !item.cutoff) return item
+    changed = true
+    return {
+      ...item,
+      kind: 'short-fuse' as const,
+      dueAt: iso,
+      cutoff: undefined,
+      sectionRank: item.kind === 'short-fuse' ? item.sectionRank : sectionRankOnTop(state.items, 'short-fuse'),
+    }
+  })
+  return changed ? { ...state, items } : state
+}
+
+function pushTomorrow(state: PersistedState, id: string, now: Date): PersistedState {
+  const current = state.items.find((item) => item.id === id && item.kind === 'today' && !item.doneAt)
+  if (!current) return state
+  const due = endOfWorkday(nextOpenDay(now, state.businessDays !== false)).toISOString()
+  const items = state.items.map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          kind: 'short-fuse' as const,
+          dueAt: due,
+          cutoff: undefined,
+          rolledDays: item.rolledDays + 1,
+          snoozeUntil: undefined,
+          sectionRank: sectionRankOnTop(state.items, 'short-fuse'),
+        }
+      : item,
+  )
+  return alignOpenDeadlines(bumpLedger(clearItemPending({ ...state, items, flash: undefined }, id), now, { rolled: 1 }), now)
+}
+
+function editItem(state: PersistedState, action: Extract<DataAction, { type: 'edit-item' }>, now: Date): PersistedState {
+  const text = action.text.trim().slice(0, TEXT_LIMIT)
+  if (!text) return state
+  const item = state.items.find((entry) => entry.id === action.id && !entry.doneAt)
+  if (!item) return state
+  const parsed = action.deadline ? new Date(action.deadline) : null
+  const valid = parsed && Number.isFinite(parsed.getTime()) ? parsed : null
+  let nextItem: Item = { ...item, text, kind: action.kind }
+  if (action.kind === 'today' || action.kind === 'short-fuse') {
+    const when = valid ?? endOfWorkday(action.kind === 'today' ? now : nextOpenDay(now, state.businessDays !== false))
+    if (calendarDaysFrom(now, when) <= 0) {
+      nextItem = { ...nextItem, kind: 'today', cutoff: when.toISOString(), dueAt: undefined }
+    } else {
+      nextItem = { ...nextItem, kind: 'short-fuse', dueAt: when.toISOString(), cutoff: undefined }
+    }
+  } else if (action.kind === 'objective') {
+    nextItem = {
+      ...nextItem,
+      targetDate: (valid ? endOfWorkday(valid) : new Date(item.targetDate ?? endOfWorkday(addDays(now, 14)))).toISOString(),
+      cutoff: undefined,
+      dueAt: undefined,
+    }
+  } else {
+    nextItem = {
+      ...nextItem,
+      cutoff: undefined,
+      targetDate: undefined,
+      dueAt: valid ? endOfWorkday(valid).toISOString() : undefined,
+    }
+  }
+  if (nextItem.kind !== item.kind) nextItem.sectionRank = sectionRankOnTop(state.items, nextItem.kind)
+  return alignOpenDeadlines(
+    { ...state, items: state.items.map((entry) => (entry.id === item.id ? nextItem : entry)) },
+    now,
+  )
 }
 
 function setCutoff(state: PersistedState, id: string, at: string): PersistedState {
@@ -861,7 +1003,7 @@ function setCutoff(state: PersistedState, id: string, at: string): PersistedStat
     items: state.items.map((item) => {
       if (item.id !== id || item.doneAt) return item
       if (item.kind === 'today') return { ...item, cutoff: when.toISOString() }
-      if (item.kind === 'short-fuse') return { ...item, dueAt: when.toISOString() }
+      if (item.kind === 'short-fuse' || item.kind === 'loose') return { ...item, dueAt: when.toISOString() }
       return item
     }),
   }
@@ -936,16 +1078,6 @@ function deleteItem(state: PersistedState, id: string, now: Date): PersistedStat
   return next
 }
 
-/** The first usable instant on the item, or a fallback the new kind can live with. */
-function carryInstant(item: Item, fallback: Date): string {
-  for (const iso of [item.dueAt, item.cutoff, item.targetDate]) {
-    if (!iso) continue
-    const when = new Date(iso)
-    if (Number.isFinite(when.getTime())) return when.toISOString()
-  }
-  return fallback.toISOString()
-}
-
 function setKind(state: PersistedState, id: string, kind: Kind, now: Date): PersistedState {
   const item = state.items.find((entry) => entry.id === id && !entry.doneAt)
   if (!item || item.kind === kind) return state
@@ -961,7 +1093,9 @@ function setKind(state: PersistedState, id: string, kind: Kind, now: Date): Pers
     nextItem.consequence = undefined
     nextItem.targetDate = undefined
   } else if (kind === 'short-fuse') {
-    nextItem.dueAt = carryInstant(item, endOfWorkday(addDays(now, 1)))
+    const carried = item.dueAt ? new Date(item.dueAt) : null
+    const future = carried && calendarDaysFrom(now, carried) > 0 ? carried : null
+    nextItem.dueAt = (future ?? endOfWorkday(nextOpenDay(now, state.businessDays !== false))).toISOString()
     nextItem.cutoff = undefined
     nextItem.targetDate = undefined
   } else if (kind === 'objective') {
@@ -1067,7 +1201,7 @@ function snoozeItem(state: PersistedState, id: string, choice: SnoozeChoice, now
 function rollItem(state: PersistedState, id: string, now: Date): PersistedState {
   const current = state.items.find((item) => item.id === id)
   if (!current || !canRoll(current, now)) return state
-  const tomorrow = addDays(now, 1)
+  const tomorrow = nextOpenDay(now, state.businessDays !== false)
   const items = state.items.map((item) => {
     if (item.id !== id) return item
     if (item.kind === 'today') {
@@ -1216,6 +1350,8 @@ export function normalizeState(raw: unknown): PersistedState {
     dayLedger: normalizeLedger(value.dayLedger),
     flash: normalizeFlash(value.flash),
     autoMute: value.autoMute !== false,
+    businessDays: value.businessDays !== false,
+    theme: value.theme === 'light' || value.theme === 'system' || value.theme === 'dark' ? value.theme : 'dark',
     muteSource: value.muteSource === 'auto' || value.muteSource === 'manual' ? value.muteSource : undefined,
     autoMuteHeld: value.autoMuteHeld === true ? true : undefined,
     muteNote: typeof value.muteNote === 'string' ? value.muteNote.slice(0, 80) : undefined,

@@ -1,7 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react'
 import { KIND_LABEL, KINDS, type Kind } from '@shared/types'
-import { addDays, dateInputValue, defaultTodayCutoff, endOfWorkday, fromDateAndTime, timeInputValue } from '@shared/time'
-import { Plus } from 'lucide-react'
+import { addDays, dateInputValue, defaultTodayCutoff, endOfWorkday, fromDateAndTime, nextOpenDay, timeInputValue } from '@shared/time'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { KindIcon } from '@/components/KindIcon'
@@ -13,12 +12,14 @@ const OPTIONS = KINDS.map((id) => ({ id, label: KIND_LABEL[id] }))
 
 export function Composer({
   now,
+  businessDays = true,
   kind,
   onKind,
   inputRef,
   onAdd,
 }: {
   now: Date
+  businessDays?: boolean
   kind: Kind
   onKind: (kind: Kind) => void
   inputRef: RefObject<HTMLInputElement>
@@ -34,11 +35,10 @@ export function Composer({
 }) {
   const [text, setText] = useState('')
   const [time, setTime] = useState(() => timeInputValue(defaultTodayCutoff(now)))
-  const [dueDate, setDueDate] = useState(() => dateInputValue(addDays(now, 1)))
-  const [dueTime, setDueTime] = useState('18:00')
-  const [consequence, setConsequence] = useState('')
+  const [fuseTime, setFuseTime] = useState('18:00')
+  const [looseDate, setLooseDate] = useState(() => dateInputValue(addDays(now, 7)))
+  const [looseTime, setLooseTime] = useState('18:00')
   const [target, setTarget] = useState(() => dateInputValue(addDays(now, 14)))
-  const [nextStep, setNextStep] = useState('')
   const [error, setError] = useState('')
 
   const kindIndex = useMemo(() => OPTIONS.findIndex((item) => item.id === kind), [kind])
@@ -57,12 +57,12 @@ export function Composer({
       }
       onAdd({ kind, text: line, cutoff: cutoff.toISOString() })
     } else if (kind === 'short-fuse') {
-      const due = fromDateAndTime(dueDate, dueTime)
+      const due = fromDateAndTime(dateInputValue(nextOpenDay(now, businessDays)), fuseTime)
       if (!due) {
-        setError('Short fuse needs a due date.')
+        setError('That time is not valid.')
         return
       }
-      onAdd({ kind, text: line, dueAt: due.toISOString(), consequence: consequence.trim() || undefined })
+      onAdd({ kind, text: line, dueAt: due.toISOString() })
     } else if (kind === 'objective') {
       const when = fromDateAndTime(target, '18:00')
       if (!when) {
@@ -73,97 +73,89 @@ export function Composer({
         kind,
         text: line,
         targetDate: endOfWorkday(when).toISOString(),
-        nextStep: nextStep.trim() || undefined,
       })
+    } else if (kind === 'loose') {
+      const when = fromDateAndTime(looseDate, looseTime)
+      if (!when) {
+        setError('Loose needs a deadline.')
+        return
+      }
+      onAdd({ kind, text: line, dueAt: when.toISOString() })
     } else {
       onAdd({ kind, text: line })
     }
     setText('')
-    setConsequence('')
-    setNextStep('')
     setError('')
   }
 
   return (
     <form
-      className="no-drag flex flex-col gap-2 border-t border-paper/10 px-3 py-3"
+      className="no-drag flex items-center gap-1.5 border-t-2 border-paper/20 px-3 py-3"
       onSubmit={(event) => {
         event.preventDefault()
         submit()
       }}
     >
-      <Input
-        ref={inputRef}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder="One line. What is it?"
-        aria-label="New item"
-        maxLength={180}
-      />
-      <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Kind">
-        {OPTIONS.map((item, index) => (
-          <Button
-            key={item.id}
-            type="button"
-            size="sm"
-            variant="outline"
-            aria-pressed={item.id === kind}
-            title={`${item.label} (${index + 1})`}
-            className={cn(
-              'h-8 gap-1.5 px-2',
-              item.id === kind ? 'border-signal bg-signal/15 text-paper hover:border-signal' : 'text-paper/65',
-            )}
-            onClick={() => onKind(item.id)}
-          >
-            <KindIcon kind={item.id} size={14} strokeWidth={2.25} className={item.id === kind ? 'text-signal' : undefined} />
-            {item.label}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <Input
+            ref={inputRef}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Get it done."
+            aria-label="New item"
+            maxLength={180}
+            className="h-[44px] rounded-[12px] border-2 px-4 text-[15px]"
+          />
+          <Button type="submit" className="h-[44px] shrink-0 px-4" title={`Add ${OPTIONS[kindIndex]?.label.toLowerCase()}`} aria-label={`Add ${OPTIONS[kindIndex]?.label.toLowerCase()}`}>
+            Add
           </Button>
-        ))}
+        </div>
+        <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Kind">
+          {OPTIONS.map((item, index) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={item.id === kind}
+              title={`${item.label} (${index + 1})`}
+              className={cn(
+                  'flex h-8 min-w-0 items-center justify-center gap-1 rounded-[9px] border-[1.5px] px-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.04em] transition-colors',
+                  item.id === kind ? 'border-paper bg-paper text-ink' : 'border-paper/25 text-paper/55 hover:border-paper/50 hover:text-paper',
+              )}
+              onClick={() => onKind(item.id)}
+            >
+              <KindIcon kind={item.id} size={12} strokeWidth={2.25} className={item.id === kind ? 'text-ink' : undefined} />
+              <span className="truncate">{item.label}</span>
+            </button>
+          ))}
+        </div>
+        {kind === 'today' && (
+          <div className="flex items-center gap-2">
+            <span className="w-14 shrink-0 text-[11px] text-paper/50">Cutoff</span>
+            <input type="time" aria-label="Cutoff" value={time} onChange={(event) => setTime(event.target.value)} className={cn(FIELD, 'h-8 w-36 text-sm')} />
+          </div>
+        )}
+        {kind === 'short-fuse' && (
+          <div className="flex items-center gap-2">
+            <span className="w-14 shrink-0 text-[11px] text-paper/50">Time</span>
+            <input type="time" aria-label="Due time" value={fuseTime} onChange={(event) => setFuseTime(event.target.value)} className={cn(FIELD, 'h-8 w-36 text-sm')} />
+          </div>
+        )}
+        {kind === 'loose' && (
+          <div className="flex items-center gap-2">
+            <span className="w-14 shrink-0 text-[11px] text-paper/50">Deadline</span>
+            <input type="date" aria-label="Deadline" value={looseDate} onChange={(event) => setLooseDate(event.target.value)} className={cn(FIELD, 'h-8 text-sm')} />
+            <input type="time" aria-label="Deadline time" value={looseTime} onChange={(event) => setLooseTime(event.target.value)} className={cn(FIELD, 'h-8 w-36 text-sm')} />
+          </div>
+        )}
+        {kind === 'objective' && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-paper/50">Target</span>
+            <input type="date" aria-label="Target" value={target} onChange={(event) => setTarget(event.target.value)} className={cn(FIELD, 'h-7')} />
+          </div>
+        )}
+        {error && <p className="text-xs text-signal">{error}</p>}
       </div>
-      {kind === 'today' && (
-        <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
-          Cutoff
-          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={FIELD} />
-        </label>
-      )}
-      {kind === 'short-fuse' && (
-        <div className="flex flex-col gap-2">
-          <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
-            Due
-            <span className="flex gap-1">
-              <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className={FIELD} />
-              <input type="time" value={dueTime} onChange={(event) => setDueTime(event.target.value)} className={FIELD} />
-            </span>
-          </label>
-          <Input
-            value={consequence}
-            onChange={(event) => setConsequence(event.target.value)}
-            placeholder="If this slips: (optional)"
-            aria-label="If this slips"
-            maxLength={180}
-          />
-        </div>
-      )}
-      {kind === 'objective' && (
-        <div className="flex flex-col gap-2">
-          <label className="flex items-center justify-between gap-3 text-sm text-paper/70">
-            Target
-            <input type="date" value={target} onChange={(event) => setTarget(event.target.value)} className={FIELD} />
-          </label>
-          <Input
-            value={nextStep}
-            onChange={(event) => setNextStep(event.target.value)}
-            placeholder="Next physical step (optional)"
-            aria-label="Next physical step"
-            maxLength={180}
-          />
-        </div>
-      )}
-      {error && <p className="text-sm text-signal">{error}</p>}
-      <Button type="submit" className="gap-1.5">
-        <Plus size={16} strokeWidth={2.5} />
-        Add {OPTIONS[kindIndex]?.label.toLowerCase()}
-      </Button>
     </form>
   )
 }

@@ -36,6 +36,21 @@ export function parseBuildFile(text: string): RemoteBuild | null {
   return { id, sha256: sha256.toLowerCase() }
 }
 
+export interface LatestBuild extends RemoteBuild {
+  zip: string
+}
+
+/** Line 1 is the build id, line 2 is the sha256, line 3 is the https address of the zip. */
+export function parseLatestFile(text: string): LatestBuild | null {
+  const [id, sha256, zip] = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const remote = parseBuildFile(`${id ?? ''}\n${sha256 ?? ''}\n`)
+  if (!remote || !zip || !/^https:\/\//i.test(zip)) return null
+  return { ...remote, zip }
+}
+
 /** A different remote id is a newer build. The same id, or an unreadable remote, is not. */
 export function shouldUpdate(localId: string | null, remote: RemoteBuild | null): boolean {
   if (!remote) return false

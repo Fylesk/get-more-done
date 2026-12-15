@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { BUILD_FILE, contiguousParts, parseBuildFile, shouldUpdate, updaterScript, type RemoteBuild } from '../shared/self-update'
+import { BUILD_FILE, contiguousParts, parseBuildFile, parseLatestFile, shouldUpdate, updaterScript, type RemoteBuild } from '../shared/self-update'
 
 export interface UpdateCheck {
   action: 'updated' | 'current' | 'waiting' | 'skipped'
@@ -14,6 +14,21 @@ export interface UpdateCheck {
 function enabled(): boolean {
   if (process.env.WORK_NAG_NO_UPDATE === '1') return false
   return process.platform === 'win32' || process.env.WORK_NAG_SELF_UPDATE === '1'
+}
+
+function updateUrl(): string | null {
+  const env = process.env.WORK_NAG_UPDATE_URL?.trim()
+  if (env) return env
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'update-url.txt'),
+    path.join(process.cwd(), 'build', 'update-url.txt'),
+  ]
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue
+    const url = fs.readFileSync(file, 'utf8').trim()
+    if (url) return url
+  }
+  return null
 }
 
 function localBuildId(): string | null {
@@ -152,9 +167,95 @@ function readRemote(dir: string): { remote: RemoteBuild; parts: string[] } | nul
  * script that runs after this process exits, and quit. A hash that does not match yet means the
  * folder is still syncing, so this waits for the next check.
  */
+async function installZipFile(zip: string, id: string, quit: () => void): Promise<UpdateCheck> {
+  const lock = path.join(os.tmpdir(), 'work-nag-updating')
+  if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs < 3 * 60_000) {
+    return { action: 'waiting', detail: 'An update is already being installed.' }
+  }
+  fs.writeFileSync(lock, String(Date.now()))
+
+  const staging = path.join(os.tmpdir(), `work-nag-update-${Date.now()}`)
+  try {
+    fs.mkdirSync(staging, { recursive: true })
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
+        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`],
+        { windowsHide: true },
+      )
+      child.on('error', reject)
+      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`Expand-Archive failed (${code})`))))
+    })
+    if (!fs.existsSync(path.join(staging, 'Work Nag.exe'))) throw new Error('the update zip has no Work Nag.exe')
+  } catch (error) {
+    fs.rmSync(lock, { force: true })
+    throw error
+  }
+
+  const dest = path.dirname(process.execPath)
+  const script = path.join(os.tmpdir(), 'work-nag-apply-update.ps1')
+  fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest, lock }))
+  const apply = spawn(
+    systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
+    ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script],
+    { detached: true, stdio: 'ignore', windowsHide: true },
+  )
+  apply.unref()
+  note(`installing ${id} over ${dest}`)
+  setTimeout(quit, 400)
+  return { action: 'updated', detail: id }
+}
+
+async function download(url: string): Promise<Response> {
+  // Chromium's network stack follows the Windows proxy and certificate store. Node's fetch does not.
+  if (process.versions.electron) {
+    const { net } = await import('electron')
+    return net.fetch(url)
+  }
+  return fetch(url)
+}
+
+function errorDetail(error: unknown): string {
+  if (!(error instanceof Error)) return 'Update failed.'
+  const cause = error.cause
+  if (cause instanceof Error && cause.message) {
+    const code = 'code' in cause && typeof cause.code === 'string' ? ` (${cause.code})` : ''
+    return `${error.message}: ${cause.message}${code}`
+  }
+  return error.message
+}
+
+async function installFromUrl(url: string, quit: () => void): Promise<UpdateCheck> {
+  if (!/^https:\/\//i.test(url)) return { action: 'waiting', detail: 'The update address must be https.' }
+  const response = await download(url)
+  if (!response.ok) return { action: 'waiting', detail: `The update address returned ${response.status}.` }
+  const latest = parseLatestFile(await response.text())
+  if (!latest) return { action: 'waiting', detail: 'The update file is not ready.' }
+  const local = localBuildId()
+  if (!shouldUpdate(local, latest)) {
+    note(`already running ${local}`)
+    return { action: 'current', detail: local ?? latest.id }
+  }
+  if (process.env.WORK_NAG_UPDATE_DRY === '1') return { action: 'current', detail: `dry run, would install ${latest.id}` }
+
+  const zipResponse = await download(latest.zip)
+  if (!zipResponse.ok) return { action: 'waiting', detail: `The zip returned ${zipResponse.status}.` }
+  const bytes = Buffer.from(await zipResponse.arrayBuffer())
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  if (actual !== latest.sha256) {
+    note(`hash not ready, have ${actual.slice(0, 12)} want ${latest.sha256.slice(0, 12)}`)
+    return { action: 'waiting', detail: 'The downloaded zip does not match.' }
+  }
+  const zip = path.join(os.tmpdir(), 'WorkNag-update.zip')
+  fs.writeFileSync(zip, bytes)
+  return installZipFile(zip, latest.id, quit)
+}
+
 export async function installUpdateIfReady(quit: () => void): Promise<UpdateCheck> {
   try {
     if (!enabled()) return { action: 'skipped', detail: 'updates run in the Windows app' }
+    const url = updateUrl()
+    if (url && !process.env.WORK_NAG_UPDATE_DIR) return await installFromUrl(url, quit)
     const dirs = publishedDirs()
     const dir = newest(dirs)
     if (!dir) {
@@ -179,42 +280,11 @@ export async function installUpdateIfReady(quit: () => void): Promise<UpdateChec
     }
     if (process.env.WORK_NAG_UPDATE_DRY === '1') return { action: 'current', detail: `dry run, would install ${found.remote.id}` }
 
-    const lock = path.join(os.tmpdir(), 'work-nag-updating')
-    if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs < 3 * 60_000) {
-      return { action: 'waiting', detail: 'An update is already being installed.' }
-    }
-    fs.writeFileSync(lock, String(Date.now()))
-
-    const staging = path.join(os.tmpdir(), 'work-nag-update')
     const zip = path.join(os.tmpdir(), 'WorkNag-update.zip')
-    fs.rmSync(staging, { recursive: true, force: true })
-    fs.mkdirSync(staging, { recursive: true })
     await joinParts(found.parts, zip)
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
-        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${staging.replace(/'/g, "''")}' -Force`],
-        { windowsHide: true },
-      )
-      child.on('error', reject)
-      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`Expand-Archive failed (${code})`))))
-    })
-    if (!fs.existsSync(path.join(staging, 'Work Nag.exe'))) throw new Error('the update zip has no Work Nag.exe')
-
-    const dest = path.dirname(process.execPath)
-    const script = path.join(os.tmpdir(), 'work-nag-apply-update.ps1')
-    fs.writeFileSync(script, updaterScript({ pid: process.pid, staging, dest, lock }))
-    const apply = spawn(
-      systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
-      ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script],
-      { detached: true, stdio: 'ignore', windowsHide: true },
-    )
-    apply.unref()
-    note(`installing ${found.remote.id} over ${dest}`)
-    setTimeout(quit, 400)
-    return { action: 'updated', detail: found.remote.id }
+    return installZipFile(zip, found.remote.id, quit)
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Update failed.'
+    const message = errorDetail(error)
     note(`update failed: ${message}`)
     return { action: 'waiting', detail: message }
   }

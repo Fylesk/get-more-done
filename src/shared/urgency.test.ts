@@ -3,6 +3,7 @@ import { addDays, dayKey, defaultTodayCutoff, endOfWorkday } from './time'
 import type { Item, PersistedState } from './types'
 import {
   applyAction,
+  alignOpenDeadlines,
   canCollapse,
   createItem,
   emptyState,
@@ -54,14 +55,14 @@ describe('strip', () => {
       }),
     ]
     const strip = evaluate(state(items), now).strip
-    expect(strip.todayCount).toBe(2)
+    expect(strip.todayCount).toBe(3)
     expect(strip.line).toBe('Send the estimate')
     expect(strip.focusId).toBe('a')
     expect(strip.hotFuse).toBe(true)
     expect(itemStatus(items[2], now)).not.toContain('people get paid late')
   })
 
-  it('names a fuse only when that fuse is the first task', () => {
+  it('shows the top Today task ahead of a Tomorrow task', () => {
     const items = [
       todayItem(now, at(2026, 10, 7, 18), { id: 'a', text: 'Send the estimate', rank: 1 }),
       createItem({
@@ -74,8 +75,9 @@ describe('strip', () => {
       }),
     ]
     const strip = evaluate(state(items), now).strip
-    expect(strip.line).toBe('File the payroll correction is due inside a day.')
-    expect(strip.focusId).toBe('fuse')
+    expect(strip.line).toBe('Send the estimate')
+    expect(strip.focusWhen).toBe('18:00')
+    expect(strip.focusId).toBe('a')
   })
 
   it('says overdue in plain words and ignores done items', () => {
@@ -88,16 +90,19 @@ describe('strip', () => {
       id: 'fuse',
     })
     const strip = evaluate(state([done, fuse]), now).strip
-    expect(strip.todayCount).toBe(0)
-    expect(strip.line).toBe('Payroll is overdue.')
+    expect(strip.todayCount).toBe(1)
+    expect(strip.line).toBe('Payroll')
+    expect(strip.focusWhen).toBe('late 18:00')
     expect(strip.focusId).toBe('fuse')
   })
 
   it('shows a rolled Today item when nothing is closer', () => {
     const item = todayItem(now, at(2026, 10, 7, 18), { rolledDays: 2, text: 'Send the estimate' })
     const strip = evaluate(state([item]), now).strip
-    expect(strip.line).toBe('Send the estimate · rolled 2 days')
+    expect(strip.line).toBe('Send the estimate')
+    expect(strip.focusWhen).toBe('18:00')
     expect(strip.focusId).toBe('today')
+    expect(strip.secondaryLine).toBe('Rolled 2 days. Same task.')
     expect(itemStatus(item, now)).toBe('by 6pm · rolled 2 days')
   })
 
@@ -131,7 +136,8 @@ describe('today', () => {
     const ev = evaluate(state([item]), now)
     expect(ev.modal?.reason).toBe('today-cutoff')
     expect(item.cutoff).toBe(before)
-    expect(ev.strip.line).toContain('rolled 1 day')
+    expect(ev.strip.line).toBe('Send the estimate')
+    expect(ev.strip.focusWhen).toBe('18:00')
   })
 
   it('rolls only when asked, onto the next workday, and counts the day', () => {
@@ -503,9 +509,9 @@ describe('sample day', () => {
     const kinds = new Set(sample.items.map((item) => item.kind))
     expect(kinds).toEqual(new Set(['today', 'loose', 'short-fuse', 'objective']))
     const ev = evaluate(sample, now, { forceWindows: true })
-    expect(ev.strip.todayCount).toBe(2)
+    expect(ev.strip.todayCount).toBe(6)
     expect(ev.strip.focusId).toBe(sample.items[0].id)
-    expect(ev.strip.line).toBe('Send the revised estimate · rolled 2 days')
+    expect(ev.strip.line).toBe('Send the revised estimate')
     expect(ev.strip.hotFuse).toBe(true)
     expect(ev.modal?.reason).toBe('short-fuse-due-today')
     expect(sample.items.find((item) => item.kind === 'short-fuse')?.consequence).toBe('people get paid late')
@@ -552,7 +558,7 @@ describe('order', () => {
     const moved = applyAction(state([a, b, loose]), { type: 'reorder', id: 'b', toIndex: 0, scope: 'today' }, now)
     expect(groupOpen(moved.items).today.map((item) => item.id)).toEqual(['b', 'a'])
     expect(orderedOpen(moved.items).map((item) => item.id)).toEqual(['a', 'l', 'b'])
-    expect(evaluate(moved, now).strip.focusId).toBe('a')
+    expect(evaluate(moved, now).strip.focusId).toBe('b')
     const all = applyAction(moved, { type: 'reorder', id: 'l', toIndex: 0 }, now)
     expect(orderedOpen(all.items).map((item) => item.id)).toEqual(['l', 'a', 'b'])
     expect(groupOpen(all.items).today.map((item) => item.id)).toEqual(['b', 'a'])
@@ -623,9 +629,10 @@ describe('day ledger', () => {
     })
     const done = applyAction(state([item, fuse]), { type: 'done', id: 'today' }, now)
     const strip = evaluate(done, now).strip
-    expect(strip.todayCount).toBe(0)
+    expect(strip.todayCount).toBe(1)
     expect(strip.hotFuse).toBe(true)
-    expect(strip.line).toBe('Payroll is due inside a day.')
+    expect(strip.line).toBe('Payroll')
+    expect(strip.focusWhen).toBe('18:00')
   })
 
   it('names a rolled day in the clear line, and treats roll as a cost', () => {
@@ -756,7 +763,7 @@ describe('day ledger', () => {
 
     const fuse = applyAction(state([today]), { type: 'set-kind', id: 'today', kind: 'short-fuse' }, now)
     expect(fuse.items[0].kind).toBe('short-fuse')
-    expect(fuse.items[0].dueAt).toBe(today.cutoff)
+    expect(fuse.items[0].dueAt).toBe(endOfWorkday(at(2026, 10, 8)).toISOString())
     expect(fuse.items[0].cutoff).toBeUndefined()
 
     const objective = createItem({
@@ -787,5 +794,54 @@ describe('day ledger', () => {
     expect(next.items[0].kind).toBe('objective')
     expect(next.items[0].targetDate).toBe(endOfWorkday(addDays(now, 14)).toISOString())
     expect(next.dayLedger?.cutLoose).toBe(1)
+  })
+})
+
+describe('tomorrow', () => {
+  const friday = at(2026, 10, 9, 11, 0)
+
+  it('moves a task due today into Today and a later deadline into Tomorrow', () => {
+    const later = createItem({
+      kind: 'today',
+      text: 'Monday item',
+      now: friday,
+      id: 'later',
+      cutoff: endOfWorkday(at(2026, 10, 12, 11, 0)).toISOString(),
+    })
+    const dueToday = createItem({
+      kind: 'short-fuse',
+      text: 'Due now',
+      now: friday,
+      id: 'due',
+      dueAt: endOfWorkday(friday).toISOString(),
+    })
+    const next = alignOpenDeadlines(state([later, dueToday]), friday)
+    expect(next.items.find((item) => item.id === 'later')?.kind).toBe('short-fuse')
+    expect(next.items.find((item) => item.id === 'due')?.kind).toBe('today')
+  })
+
+  it('pushes Today to the next weekday when weekends are skipped', () => {
+    const item = todayItem(friday, endOfWorkday(friday))
+    const next = applyAction(state([item], { businessDays: true }), { type: 'push-tomorrow', id: item.id }, friday)
+    const moved = next.items[0]
+    expect(moved.kind).toBe('short-fuse')
+    expect(dayKey(new Date(moved.dueAt!))).toBe('2026-10-12')
+  })
+
+  it('pushes Today to the next calendar day when weekends count', () => {
+    const item = todayItem(friday, endOfWorkday(friday))
+    const next = applyAction(state([item], { businessDays: false }), { type: 'push-tomorrow', id: item.id }, friday)
+    expect(dayKey(new Date(next.items[0].dueAt!))).toBe('2026-10-10')
+  })
+
+  it('saves a new name and follows the deadline', () => {
+    const item = todayItem(friday, endOfWorkday(friday))
+    const next = applyAction(
+      state([item]),
+      { type: 'edit-item', id: item.id, text: 'Renamed', kind: 'today', deadline: endOfWorkday(at(2026, 10, 12, 11, 0)).toISOString() },
+      friday,
+    )
+    expect(next.items[0].text).toBe('Renamed')
+    expect(next.items[0].kind).toBe('short-fuse')
   })
 })

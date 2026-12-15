@@ -49,10 +49,10 @@ const rgb = (value) => {
   const n = Number.parseInt(value.slice(1), 16)
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
+const paper = rgb(tokens.colors.paper)
 const ink = rgb(tokens.colors.ink)
-const signal = rgb(tokens.colors.signal)
+const orange = rgb(tokens.colors.signal)
 
-// Matches the in-app Mark: 24-unit grid, tile rx 6, bar 3.5 wide with round ends, dot r 2.
 function roundRect(px, py, x0, y0, x1, y1, r) {
   const cx = Math.min(Math.max(px, x0 + r), x1 - r)
   const cy = Math.min(Math.max(py, y0 + r), y1 - r)
@@ -63,16 +63,41 @@ function coverage(distance, pixel) {
   return Math.min(1, Math.max(0, 0.5 - distance / pixel))
 }
 
+const solid = [
+  [136, 256, paper],
+  [176, 296, paper],
+  [216, 336, paper],
+  [256, 296, paper],
+  [296, 256, paper],
+  [336, 216, paper],
+  [376, 176, orange],
+]
+
 const icon = png(256, (x, y, size) => {
-  const unit = 24 / size
-  const px = (x + 0.5) * unit
-  const py = (y + 0.5) * unit
-  const tile = coverage(roundRect(px, py, 1, 1, 23, 23, 6), unit)
+  const scale = 512 / size
+  const px = (x + 0.5) * scale
+  const py = (y + 0.5) * scale
+  const tile = coverage(roundRect(px, py, 0, 0, 512, 512, 115), scale)
   if (tile <= 0) return [0, 0, 0, 0]
-  const bar = coverage(roundRect(px, py, 10.25, 5, 13.75, 14.5, 1.75), unit)
-  const dot = coverage(Math.hypot(px - 12, py - 18.25) - 2, unit)
-  const glyph = Math.max(bar, dot)
-  const mix = (channel) => Math.round(signal[channel] * (1 - glyph) + ink[channel] * glyph)
+  let glyph = 0
+  let color = paper
+  for (let col = 0; col < 7; col += 1) {
+    for (let row = 0; row < 5; row += 1) {
+      const cover = coverage(Math.hypot(px - (116 + col * 40 + 20), py - (156 + row * 40 + 20)) - 14.4, scale) * 0.16
+      if (cover > glyph) {
+        glyph = cover
+        color = paper
+      }
+    }
+  }
+  for (const [cx, cy, dot] of solid) {
+    const cover = coverage(Math.hypot(px - cx, py - cy) - 14.4, scale)
+    if (cover > glyph) {
+      glyph = cover
+      color = dot
+    }
+  }
+  const mix = (channel) => Math.round(ink[channel] * (1 - glyph) + color[channel] * glyph)
   return [mix(0), mix(1), mix(2), Math.round(tile * 255)]
 })
 

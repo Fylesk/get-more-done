@@ -19,6 +19,19 @@ export function addDays(day: Date, days: number): Date {
   return next
 }
 
+export function isWeekend(day: Date): boolean {
+  const weekday = day.getDay()
+  return weekday === 0 || weekday === 6
+}
+
+/** The day Tomorrow means. Business days skip Saturday and Sunday. */
+export function nextOpenDay(now: Date, businessDays: boolean): Date {
+  let next = addDays(startOfLocalDay(now), 1)
+  if (!businessDays) return next
+  while (isWeekend(next)) next = addDays(next, 1)
+  return next
+}
+
 export function dayKey(day: Date): string {
   const y = day.getFullYear()
   const m = String(day.getMonth() + 1).padStart(2, '0')

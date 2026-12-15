@@ -13,9 +13,9 @@ describe('assigned follow-ups', () => {
     }
     expect(followUpStage(item, at(10, 59))).toBe('hidden')
     expect(followUpStage(item, at(11))).toBe('soon')
-    expect(evaluate({ ...emptyState(), items: [item] }, at(11)).strip.secondaryLine).toBe(
-      'Follow up soon: Waiting on legal',
-    )
+    const strip = evaluate({ ...emptyState(), items: [item] }, at(11)).strip
+    expect(strip.line).toBe('Nothing that can hurt you today.')
+    expect(strip.secondaryLine).toBeUndefined()
   })
 
   it('replaces the strip when due, without making a nudge', () => {
@@ -26,10 +26,9 @@ describe('assigned follow-ups', () => {
       followUpAt: at(10).toISOString(),
     }
     const ev = evaluate({ ...emptyState(), items: [active, assigned] }, at(10))
-    expect(ev.strip.line).toBe('Follow up: Vendor answer')
-    expect(ev.strip.followUpId).toBe('assigned')
+    expect(ev.strip.line).toBe('My top task')
+    expect(ev.strip.focusId).toBe('active')
     expect(ev.strip.followUpDue).toBe(true)
-    expect(ev.strip.focusId).toBeUndefined()
     expect(ev.modal).toBeNull()
   })
 

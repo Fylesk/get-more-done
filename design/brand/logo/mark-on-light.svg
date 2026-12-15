@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 5" width="280" height="200" role="img" aria-label="Get it done mark">
+  <title>Get it done mark, for light backgrounds</title>
+  <defs>
+    <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
+      <circle cx="0.5" cy="0.5" r="0.36" fill="#0C0C0C" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+  <rect width="7" height="5" fill="url(#grid)"/>
+  <circle cx="0.5" cy="2.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="1.5" cy="3.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="2.5" cy="4.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="3.5" cy="3.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="4.5" cy="2.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="5.5" cy="1.5" r="0.36" fill="#0C0C0C"/>
+  <circle cx="6.5" cy="0.5" r="0.36" fill="#FF4A1C"/>
+</svg>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contiguousParts, parseBuildFile, shouldUpdate, updaterScript, updateDirs } from './self-update'
+import { contiguousParts, parseBuildFile, parseLatestFile, shouldUpdate, updaterScript, updateDirs } from './self-update'
 
 const sha = 'ab'.repeat(32)
 
@@ -12,6 +12,16 @@ describe('finding a published build', () => {
     expect(parseBuildFile('534d426\n')).toBeNull()
     expect(parseBuildFile('')).toBeNull()
     expect(parseBuildFile(`534d426\nnot-a-hash`)).toBeNull()
+  })
+
+  it('reads a hosted zip address', () => {
+    expect(parseLatestFile(`534d426\n${sha}\nhttps://example.com/WorkNag.zip\n`)).toEqual({
+      id: '534d426',
+      sha256: sha,
+      zip: 'https://example.com/WorkNag.zip',
+    })
+    expect(parseLatestFile(`534d426\n${sha}\n`)).toBeNull()
+    expect(parseLatestFile(`534d426\n${sha}\nhttp://example.com/WorkNag.zip`)).toBeNull()
   })
 
   it('wants the parts in order, and waits if one is missing', () => {

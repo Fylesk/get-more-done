@@ -52,6 +52,23 @@ export function App() {
   }, [bootError, host, nudge])
 
   useEffect(() => {
+    const choice = host?.state.theme ?? 'dark'
+    const root = document.documentElement
+    const apply = (dark: boolean) => {
+      root.dataset.theme = dark ? 'dark' : 'light'
+    }
+    if (choice !== 'system') {
+      apply(choice === 'dark')
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    apply(media.matches)
+    const onChange = () => apply(media.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [host?.state.theme])
+
+  useEffect(() => {
     if (!host || host.shakeNonce === 0) return
     if (nudge?.intensity !== 'shake') return
     playNudge()
@@ -74,12 +91,9 @@ export function App() {
     return (
       <StripView
         strip={evaluation!.strip}
+        businessDays={host.state.businessDays !== false}
         onOpen={() => {
           setShowAssigned(false)
-          void act({ type: 'set-expanded', expanded: true })
-        }}
-        onFollowUp={() => {
-          setShowAssigned(true)
           void act({ type: 'set-expanded', expanded: true })
         }}
         onAct={(action) => void act(action)}

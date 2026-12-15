@@ -1,11 +1,13 @@
-export type Kind = 'today' | 'loose' | 'short-fuse' | 'objective'
+export type ThemeChoice = 'dark' | 'light' | 'system'
+
+export type Kind = 'today' | 'short-fuse' | 'loose' | 'objective'
 
 /** One order and one name per kind, used by tabs, the composer, and every label. */
 export const KINDS: Kind[] = ['today', 'short-fuse', 'loose', 'objective']
 
 export const KIND_LABEL: Record<Kind, string> = {
   today: 'Today',
-  'short-fuse': 'Short fuse',
+  'short-fuse': 'Tomorrow',
   loose: 'Loose',
   objective: 'Objective',
 }
@@ -106,6 +108,10 @@ export interface PersistedState {
   flash?: FlashNote
   /** Turn meeting mute on while the mic or camera is in use. */
   autoMute: boolean
+  /** Tomorrow means the next weekday. Off means the next calendar day. */
+  businessDays: boolean
+  /** Dark, light, or the PC appearance. */
+  theme: ThemeChoice
   /** Who turned meeting mute on. Only an automatic mute is lifted automatically. */
   muteSource?: 'auto' | 'manual'
   /** The user lifted an automatic mute during a call. Hold off until the devices go quiet. */
@@ -176,6 +182,10 @@ export interface StripModel {
   /** Set when the mic or camera turned meeting mute on. */
   muteNote?: string
   hotFuse: boolean
+  /** Kind of the task the strip can mark done, when there is one. */
+  focusKind?: Kind
+  /** Deadline clock for the strip task, for example "6pm" or "tom 6pm". */
+  focusWhen?: string
 }
 
 export interface Evaluation {
@@ -230,6 +240,10 @@ export type DataAction =
   | { type: 'toggle-mute' }
   | { type: 'set-autostart'; on: boolean }
   | { type: 'set-auto-mute'; on: boolean }
+  | { type: 'set-business-days'; on: boolean }
+  | { type: 'set-theme'; theme: ThemeChoice }
+  | { type: 'push-tomorrow'; id: string }
+  | { type: 'edit-item'; id: string; text: string; kind: Kind; deadline?: string }
   | { type: 'set-next-step'; id: string; text: string }
   | { type: 'spawn-today'; id: string; text?: string }
   | { type: 'check-in'; id: string; text: string }
@@ -264,6 +278,7 @@ export interface HostSnapshot {
 export interface NagApi {
   getSnapshot: () => Promise<HostSnapshot>
   act: (action: Action) => Promise<HostSnapshot>
+  checkUpdate: () => Promise<string>
   onSnapshot: (cb: (snapshot: HostSnapshot) => void) => () => void
 }
 
@@ -271,6 +286,7 @@ export const IPC = {
   get: 'nag:get',
   act: 'nag:act',
   state: 'nag:state',
+  checkUpdate: 'nag:check-update',
 } as const
 
 export const HOTKEY = 'CommandOrControl+Shift+Space'

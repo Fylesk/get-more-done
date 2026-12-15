@@ -1,0 +1,157 @@
+/* Get it done: design tokens v1.0. See BRAND-MANUAL.md */
+
+:root {
+  /* Palette */
+  --gid-concrete: #E9E7E2;
+  --gid-ink: #0C0C0C;
+  --gid-orange: #FF4A1C;
+  --gid-slab: #1B1B1A;
+  --gid-dust: #A8A59D;
+  --gid-muted: #66635D;
+  --gid-line-dark: #2A2A28;
+  --gid-backdrop: #D6D3CC;
+
+  /* Type */
+  --gid-font-display: 'Doto', 'JetBrains Mono', ui-monospace, monospace;
+  --gid-font-text: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Spacing */
+  --gid-space-1: 4px;
+  --gid-space-2: 8px;
+  --gid-space-3: 12px;
+  --gid-space-4: 16px;
+  --gid-space-5: 24px;
+  --gid-space-6: 32px;
+  --gid-space-7: 48px;
+  --gid-space-8: 64px;
+
+  /* Shape */
+  --gid-radius-keycap: 5px;
+  --gid-radius-chip: 6px;
+  --gid-radius-nav: 9px;
+  --gid-radius-button: 10px;
+  --gid-radius-input: 12px;
+  --gid-radius-panel: 14px;
+  --gid-radius-window: 18px;
+  --gid-border-structure: 2px;
+  --gid-border-divider: 1.5px;
+  --gid-press-shadow: 0 2px 0 currentColor;
+
+  /* Layout */
+  --gid-sidebar: 250px;
+  --gid-task-row: 62px;
+  --gid-checkbox: 26px;
+  --gid-input-h: 54px;
+  --gid-button-h: 44px;
+
+  /* Motion */
+  --gid-dur-fast: 80ms;
+  --gid-dur-base: 140ms;
+  --gid-dur-slow: 240ms;
+  --gid-ease: cubic-bezier(0.2, 0, 0, 1);
+  --gid-dot-step: 30ms;
+
+  /* Semantic: light (default) */
+  --gid-bg: var(--gid-concrete);
+  --gid-surface: var(--gid-concrete);
+  --gid-text: var(--gid-ink);
+  --gid-text-muted: var(--gid-muted);
+  --gid-border: var(--gid-ink);
+  --gid-divider: var(--gid-dust);
+  --gid-accent: var(--gid-orange);
+  --gid-on-accent: var(--gid-ink);
+  --gid-inverse-bg: var(--gid-ink);
+  --gid-inverse-text: var(--gid-concrete);
+  --gid-focus: var(--gid-ink);
+}
+
+/* Semantic: dark, follows the system unless the root says otherwise */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --gid-bg: var(--gid-ink);
+    --gid-surface: var(--gid-slab);
+    --gid-text: var(--gid-concrete);
+    --gid-text-muted: var(--gid-dust);
+    --gid-border: var(--gid-dust);
+    --gid-divider: var(--gid-line-dark);
+    --gid-inverse-bg: var(--gid-concrete);
+    --gid-inverse-text: var(--gid-ink);
+    --gid-focus: var(--gid-concrete);
+  }
+}
+
+:root[data-theme="dark"] {
+  --gid-bg: var(--gid-ink);
+  --gid-surface: var(--gid-slab);
+  --gid-text: var(--gid-concrete);
+  --gid-text-muted: var(--gid-dust);
+  --gid-border: var(--gid-dust);
+  --gid-divider: var(--gid-line-dark);
+  --gid-inverse-bg: var(--gid-concrete);
+  --gid-inverse-text: var(--gid-ink);
+  --gid-focus: var(--gid-concrete);
+}
+
+/* Base */
+body {
+  margin: 0;
+  background: var(--gid-bg);
+  color: var(--gid-text);
+  font-family: var(--gid-font-text);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gid-focus);
+  outline-offset: 2px;
+}
+
+/* Display headline: Doto, caps, orange full stop via <span class="gid-stop">.</span> */
+.gid-display {
+  font-family: var(--gid-font-display);
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+}
+.gid-stop { color: var(--gid-accent); }
+
+.gid-label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gid-text-muted);
+}
+
+/* Keycap */
+.gid-keycap {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: var(--gid-border-divider) solid currentColor;
+  border-radius: var(--gid-radius-keycap);
+  padding: 2px 6px;
+  box-shadow: var(--gid-press-shadow);
+}
+
+/* Chip */
+.gid-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border: var(--gid-border-divider) solid currentColor;
+  border-radius: var(--gid-radius-chip);
+  padding: 3px 8px;
+}
+.gid-chip--now { background: var(--gid-accent); color: var(--gid-on-accent); border-color: var(--gid-ink); font-weight: 700; }
+.gid-chip--overdue { background: var(--gid-ink); color: var(--gid-orange); border: 0; padding: 4px 9px; font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: var(--gid-dur-fast) !important; animation-duration: var(--gid-dur-fast) !important; }
+}

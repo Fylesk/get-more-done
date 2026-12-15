@@ -1,4 +1,4 @@
-import { ChevronUp, Minus, X } from 'lucide-react'
+import { ChevronUp, Minus, Settings, X } from 'lucide-react'
 import type { Action } from '@shared/types'
 import { cn } from '@/lib/utils'
 
@@ -7,11 +7,15 @@ export function WindowControls({
   canCollapse,
   expanded,
   tone = 'dark',
+  settingsOpen = false,
+  onSettings,
 }: {
   onAct: (action: Action) => void
   canCollapse: boolean
   expanded: boolean
   tone?: 'dark' | 'alert'
+  settingsOpen?: boolean
+  onSettings?: () => void
 }) {
   const base =
     tone === 'alert'
@@ -29,6 +33,18 @@ export function WindowControls({
           onClick={() => onAct({ type: 'set-expanded', expanded: false })}
         >
           <ChevronUp size={16} strokeWidth={2.25} />
+        </button>
+      )}
+      {onSettings && (
+        <button
+          type="button"
+          className={cn(button, settingsOpen && (tone === 'alert' ? 'bg-ink/15 text-ink' : 'bg-paper/10 text-paper'))}
+          title="Settings"
+          aria-label="Settings"
+          aria-pressed={settingsOpen}
+          onClick={onSettings}
+        >
+          <Settings size={16} strokeWidth={2.25} />
         </button>
       )}
       <button type="button" className={button} title="Minimize" aria-label="Minimize" onClick={() => onAct({ type: 'minimize' })}>

@@ -1,28 +1,17 @@
-/** Short hits shown when a task is marked done. One is picked at random. */
-export const DONE_LINES = [
-  'well fucking done',
-  'finally, eh',
-  'about time',
-  'look at you',
-  'we move',
-  'ate that',
-  "it's giving done",
-  'say less',
-  'no notes',
-  'you cooked',
-  'nasty work',
-  'clocked it',
-  'too easy',
-  'dead. buried.',
-  'respectfully, done',
-  'sent it',
-  'get out',
-  'clean work',
-  'hell yes',
-  "that's the one",
-] as const
+import type { Kind } from './types'
 
-export function pickDoneLine(random: () => number = Math.random): string {
-  const index = Math.min(DONE_LINES.length - 1, Math.floor(random() * DONE_LINES.length))
-  return DONE_LINES[index]
+/** Finish lines. Bigger work gets a bigger line. */
+export const DONE_LINES: Record<Kind, readonly string[]> = {
+  today: ['pop. gone.', 'cleared.', 'nice hit.', 'sent.', 'clean.', 'well fucking done', 'finally, eh', 'dead.'],
+  'short-fuse': ['early. good.', 'before it burned.', 'fuse out.', 'ahead. rude.', 'tomorrow lost.'],
+  loose: ['small. still done.', 'picked it up.', 'loose end. tied.', 'it counted.'],
+  objective: ['the long one fell.', 'objective. down.', 'that was the mountain.', 'grand. actually.', 'you ended it.'],
+}
+
+export function pickDoneLine(kindOrRandom: Kind | (() => number) = 'today', random: () => number = Math.random): string {
+  const kind = typeof kindOrRandom === 'function' ? 'today' : kindOrRandom
+  const roll = typeof kindOrRandom === 'function' ? kindOrRandom : random
+  const lines = DONE_LINES[kind]
+  const index = Math.min(lines.length - 1, Math.floor(roll() * lines.length))
+  return lines[index]
 }
